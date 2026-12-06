@@ -1,0 +1,7 @@
+enabled,origin,destination,name,max_price,days_ahead,trip_type,max_stops
+1,ALL,BKK,Бангкок,25000,180,one_way,1
+1,ALL,HKT,Пхукет,25000,180,one_way,1
+1,ALL,DPS,Бали,60000,180,round_trip,2
+1,OVB,IST,Стамбул,20000,90,one_way,1
+1,BAX,MOW,Москва,8000,30,one_way,0
+0,ALL,DXB,Дубай,20000,90,one_way,1

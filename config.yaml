@@ -1,0 +1,17 @@
+origins: [OVB, BAX]
+currency: rub
+timezone: Asia/Novosibirsk
+hot_deals:
+  enabled: true
+  days_ahead: 30
+  discount_percent: 30
+  history_window_days: 90
+  min_history_observations: 10
+  min_history_days: 7
+notifications:
+  repeat_price_drop_percent: 5
+  daily_summary: true
+  daily_summary_hour: 9
+database:
+  path: data/flights.db
+  history_days: 180

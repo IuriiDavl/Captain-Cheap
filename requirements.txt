@@ -1,2 +1,4 @@
 requests==2.34.2
 python-dotenv==1.1.1
+PyYAML==6.0.4
+tzdata==2026.6
