@@ -1,0 +1,56 @@
+from decimal import Decimal
+
+from tests.helpers import NOW, Session, offer, response
+
+
+def test_format_shows_available_fields_and_cache_warning():
+    from src.models import Signal
+    from src.telegram import format_offer
+    text = format_offer(Signal(offer(), {'target'}), 'Asia/Novosibirsk')
+    assert 'OVB' in text and 'BKK' in text and '10 000' in text
+    assert '19:00' in text
+    assert 'Цена кешированная и может измениться.' in text
+    assert 'https://www.aviasales.ru/' in text
+    assert 'Историческая медиана' not in text
+
+
+def test_round_trip_shows_both_dates_and_unknown_stops():
+    from datetime import date
+    from src.models import Signal
+    from src.telegram import format_offer
+    text = format_offer(Signal(offer(trip_type='round_trip', return_date=date(2027,1,1), stops=None,return_stops=None), {'special'}), 'Asia/Novosibirsk')
+    assert '10 декабря 2026' in text and '1 января 2027' in text
+    assert 'не указаны' in text
+
+
+def test_unicode_messages_split_without_losing_text():
+    from src.telegram import split_text
+    text = ('Строка 🔥\n' * 1000) + 'x'*5000
+    parts = split_text(text)
+    assert ''.join(parts) == text
+    assert all(len(p.encode('utf-16-le'))//2 <= 3500 for p in parts)
+
+
+def test_telegram_token_never_reaches_errors():
+    import requests
+    from src.telegram import TelegramClient
+    session = Session(*[requests.Timeout('123:private') for _ in range(3)])
+    client = TelegramClient('123:private', 'private-chat', session=session, sleep=lambda _:None, interval=0)
+    result = client.send_text('Hello')
+    assert not result.success
+    assert '123:private' not in str(result) and 'private-chat' not in str(result)
+
+
+def test_telegram_api_failure_even_with_http_200_is_failure():
+    from src.telegram import TelegramClient
+    client = TelegramClient('token', 'chat', session=Session(response(payload={'ok':False,'description':'private'})),sleep=lambda _:None,interval=0)
+    assert not client.send_text('Hello').success
+
+
+def test_telegram_retry_after_from_json_is_respected():
+    from src.telegram import TelegramClient
+    waits = []
+    session = Session(response(429, {'ok':False, 'parameters': {'retry_after': 2}}), response(payload={'ok':True,'result':{}}))
+    client = TelegramClient('token','chat',session=session,sleep=waits.append,interval=0)
+    assert client.send_text('Hello').success
+    assert 2 in waits

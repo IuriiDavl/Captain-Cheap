@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+import requests
+
+from src.http import SafeHTTP
+from src.models import DeliveryResult, Signal, stable_key
+
+MONTHS = ('', 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
+NAMES = {'OVB': 'Новосибирск', 'BAX': 'Барнаул', 'BKK': 'Бангкок', 'HKT': 'Пхукет',
+         'DPS': 'Бали', 'IST': 'Стамбул', 'MOW': 'Москва'}
+REASONS = {'special': 'Спецпредложение источника', 'discount': 'Сильная скидка',
+           'historical_low': 'Исторический минимум', 'target': 'Целевая цена'}
+
+
+def rub(value: Decimal) -> str:
+    text = f'{value:,.2f}'.replace(',', ' ').rstrip('0').rstrip('.')
+    return text.replace('.', ',') + ' ₽'
+
+
+def day_text(day) -> str:
+    return f'{day.day} {MONTHS[day.month]} {day.year}'
+
+
+def format_offer(signal: Signal, timezone: str) -> str:
+    o = signal.offer
+    lines = ['🔥 Выгодное предложение', ' · '.join(REASONS[r] for r in sorted(signal.reasons)),
+             f'{NAMES.get(o.origin,o.origin)} ({o.origin}) → {NAMES.get(o.destination,o.destination)} ({o.destination})',
+             'Цена: ' + rub(o.price), 'Вылет: ' + day_text(o.departure_date)]
+    if o.trip_type == 'round_trip':
+        if o.return_date:
+            lines.append('Обратно: ' + day_text(o.return_date))
+        lines.append('Туда-обратно')
+    else:
+        lines.append('В одну сторону')
+    lines.append('Пересадки: ' + (str(o.stops) if o.stops is not None else 'не указаны'))
+    if o.trip_type == 'round_trip':
+        lines.append('Пересадки обратно: ' + (str(o.return_stops) if o.return_stops is not None else 'не указаны'))
+    if signal.median is not None:
+        lines.append('Историческая медиана: ' + rub(signal.median))
+    if signal.discount_percent is not None and signal.discount_percent > 0:
+        lines.append(f'Ниже медианы на {signal.discount_percent:.1f}%')
+    lines.extend(['Источник: Aviasales', f'Найдено: {o.observed_at.astimezone(ZoneInfo(timezone)):%H:%M} (Новосибирск)'])
+    if o.booking_url:
+        lines.append('Проверить цену: ' + o.booking_url)
+    lines.append('Цена кешированная и может измениться.')
+    return '\n'.join(lines)
+
+
+def split_text(text: str, limit: int = 3500) -> list[str]:
+    parts = []
+    buffer = ''
+    units = 0
+    for char in text:
+        size = len(char.encode('utf-16-le'))//2
+        if units + size > limit:
+            cut = buffer.rfind('\n')+1
+            cut = cut or len(buffer)
+            parts.append(buffer[:cut])
+            buffer = buffer[cut:]
+            units = len(buffer.encode('utf-16-le'))//2
+        buffer += char
+        units += size
+    if buffer:
+        parts.append(buffer)
+    return parts
+
+
+class TelegramClient:
+    def __init__(self, token: str, chat_id: str, *, session=None, **http_options):
+        if not token or not chat_id:
+            raise ValueError('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required')
+        self._url = f'https://api.telegram.org/bot{token}/sendMessage'
+        self._chat_id = chat_id
+        http_options.setdefault('interval', 1.05)
+        http_options.setdefault('max_seconds', 120)
+        self.http = SafeHTTP(session if session is not None else requests.Session(), **http_options)
+
+    def send_text(self, text: str) -> DeliveryResult:
+        if not text:
+            return DeliveryResult(False, 'empty_message')
+        for part in split_text(text):
+            response = self.http.request('POST', self._url, json={
+                'chat_id': self._chat_id, 'text': part, 'link_preview_options': {'is_disabled': True}})
+            if response.error:
+                return DeliveryResult(False, response.error)
+            if response.payload.get('ok') is not True:
+                return DeliveryResult(False, 'telegram_api_error')
+        return DeliveryResult(True)
+
+
+def should_notify(signal: Signal, last_sent_price: Decimal | None, drop_percent: Decimal) -> bool:
+    return bool(signal.reasons) and (last_sent_price is None or signal.offer.price*100 <= last_sent_price*(100-drop_percent))
+
+
+def deliver_signals(signals: list[Signal], database, client: TelegramClient | None, now: datetime,
+                    drop_percent: Decimal, dry_run: bool = False) -> tuple[int, int]:
+    sent = failed = 0
+    if dry_run:
+        return sent, failed
+    for signal in signals:
+        o = signal.offer
+        if not should_notify(signal, database.last_sent_price(o.key), drop_percent):
+            continue
+        delivery = client.send_text(format_offer(signal, 'Asia/Novosibirsk'))
+        database.record_delivery('offer:'+stable_key((o.key,o.price)), o.key, signal.reasons,
+                                 o.price, delivery, now, expires_on=o.departure_date)
+        sent += delivery.success
+        failed += not delivery.success
+    return sent, failed

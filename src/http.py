@@ -49,6 +49,12 @@ class SafeHTTP:
                 if response.status_code == 429:
                     error = 'rate_limited'
                     text = response.headers.get('Retry-After')
+                    if not text:
+                        try:
+                            payload = response.json()
+                            text = str(payload.get('parameters', {}).get('retry_after', ''))
+                        except (ValueError, AttributeError, TypeError):
+                            text = None
                     if text:
                         try:
                             wait = max(0, float(text))
