@@ -6,3 +6,6 @@ __pycache__/
 .pytest_cache/
 .local/
 .superpowers/
+*.db-wal
+*.db-shm
+*.db-journal
