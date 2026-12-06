@@ -38,7 +38,7 @@ class Database:
         self.connection.execute('PRAGMA foreign_keys=ON')
         self.connection.execute('PRAGMA journal_mode=DELETE')
         version = self.connection.execute('PRAGMA user_version').fetchone()[0]
-        if version not in (0, 1):
+        if version not in (0, 1, 2):
             self.connection.close()
             raise ValueError('Unsupported database schema version')
         self.connection.executescript('''
@@ -69,7 +69,14 @@ class Database:
             CREATE TABLE IF NOT EXISTS daily_snapshots (
                 rule_id TEXT NOT NULL, local_day TEXT NOT NULL, status TEXT NOT NULL, payload TEXT,
                 PRIMARY KEY(rule_id,local_day));
-            PRAGMA user_version=1;
+            CREATE TABLE IF NOT EXISTS minima_groups(id INTEGER PRIMARY KEY, group_key TEXT NOT NULL UNIQUE);
+            CREATE TABLE IF NOT EXISTS daily_minima(
+                group_id INTEGER NOT NULL REFERENCES minima_groups(id), local_day INTEGER NOT NULL,
+                price_kopecks INTEGER NOT NULL CHECK(price_kopecks>0),
+                PRIMARY KEY(group_id,local_day)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS minima_day ON daily_minima(local_day);
+            CREATE INDEX IF NOT EXISTS query_run_id ON query_runs(run_id);
+            PRAGMA user_version=2;
         ''')
 
     def start_run(self, run_id: str, now: datetime) -> None:
@@ -111,10 +118,19 @@ class Database:
                 (sum(q.requests_count for q in result.results), len(result.offers), len(errors), ','.join(sorted(set(errors))), run_id))
 
     def history_daily_minima(self, key: ComparisonKey, before: date, window_days: int) -> list[DailyMinimum]:
+        minimum_day = before-timedelta(days=window_days)
         rows = self.connection.execute('''SELECT local_day,price_kopecks FROM price_history
             WHERE group_key=? AND local_day>=? AND local_day<? ORDER BY local_day''',
-            (group_id(key), (before-timedelta(days=window_days)).isoformat(), before.isoformat()))
-        return [DailyMinimum(date.fromisoformat(day), Decimal(price)/100) for day, price in rows]
+            (group_id(key), minimum_day.isoformat(), before.isoformat()))
+        days = {date.fromisoformat(day): price for day, price in rows}
+        archived = self.connection.execute('''SELECT m.local_day,m.price_kopecks FROM daily_minima m
+            JOIN minima_groups g ON g.id=m.group_id
+            WHERE g.group_key=? AND m.local_day>=? AND m.local_day<?''',
+            (group_id(key), minimum_day.toordinal(), before.toordinal()))
+        for day, price in archived:
+            day = date.fromordinal(day)
+            days[day] = min(price, days.get(day,price))
+        return [DailyMinimum(day, Decimal(price)/100) for day, price in sorted(days.items())]
 
     def last_sent_price(self, offer_key: str) -> Decimal | None:
         row = self.connection.execute('''SELECT sent_price FROM notifications
@@ -157,13 +173,27 @@ class Database:
         cutoff = (today-timedelta(days=self.config.history_days)).isoformat()
         with self.connection:
             self.connection.execute('DELETE FROM price_history WHERE local_day<?', (cutoff,))
+            # Keep full winning cards only for today; older comparisons need day + price + group.
+            # Rule-specific historical cards/links remain in daily_snapshots.
+            groups = dict(self.connection.execute('SELECT group_key,id FROM minima_groups'))
+            rows = self.connection.execute('''SELECT group_key,local_day,price_kopecks FROM price_history
+                WHERE local_day<? AND group_key NOT LIKE 'offer:%' ''', (today.isoformat(),)).fetchall()
+            for key, day, price in rows:
+                if key not in groups:
+                    cursor = self.connection.execute('INSERT INTO minima_groups(group_key) VALUES(?)', (key,))
+                    groups[key] = cursor.lastrowid
+                self.connection.execute('''INSERT INTO daily_minima VALUES(?,?,?)
+                    ON CONFLICT(group_id,local_day) DO UPDATE SET price_kopecks=MIN(price_kopecks,excluded.price_kopecks)''',
+                    (groups[key], date.fromisoformat(day).toordinal(), price))
+            self.connection.execute('DELETE FROM price_history WHERE local_day<?', (today.isoformat(),))
+            self.connection.execute('DELETE FROM daily_minima WHERE local_day<?',
+                                    ((today-timedelta(days=self.config.history_days)).toordinal(),))
             self.connection.execute('DELETE FROM daily_snapshots WHERE local_day<?', (cutoff,))
             self.connection.execute('DELETE FROM notifications WHERE expires_on<?', (today.isoformat(),))
             self.connection.execute('DELETE FROM special_offers WHERE expires_on<?', ((today-timedelta(days=30)).isoformat(),))
-            old_runs = [row[0] for row in self.connection.execute('SELECT run_id FROM run_logs WHERE started_at<?', (cutoff,))]
-            for run_id in old_runs:
-                self.connection.execute('DELETE FROM query_runs WHERE run_id=?', (run_id,))
-                self.connection.execute('DELETE FROM run_logs WHERE run_id=?', (run_id,))
+            self.connection.execute('DELETE FROM query_runs WHERE run_id IN (SELECT run_id FROM run_logs WHERE started_at<?)',
+                                    ((today-timedelta(days=7)).isoformat(),))
+            self.connection.execute('DELETE FROM run_logs WHERE started_at<?', ((today-timedelta(days=30)).isoformat(),))
 
     def close(self) -> None:
         self.connection.close()
