@@ -64,3 +64,15 @@ def test_archiving_old_cards_preserves_comparable_daily_prices(tmp_path):
     assert db.history_daily_minima(key,local_today(NOW,'Asia/Novosibirsk'),90)==before
     assert db.connection.execute('SELECT count(*) FROM daily_minima').fetchone()[0]==10
     db.close()
+
+
+def test_later_outage_does_not_replace_successful_comparable_snapshot(tmp_path):
+    from src.database import Database
+    from src.models import DailySnapshot
+    from datetime import date
+    db=Database(tmp_path/'flights.db')
+    db.save_snapshots([DailySnapshot('rule',date(2026,12,6),'ok',offer())])
+    db.save_snapshots([DailySnapshot('rule',date(2026,12,6),'error',None)])
+    previous=db.previous_snapshots('rule',date(2026,12,7))
+    assert previous is not None and previous.offer.price==10000
+    db.close()

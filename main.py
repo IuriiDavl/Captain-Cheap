@@ -4,6 +4,7 @@ import argparse
 import os
 import sqlite3
 import uuid
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +18,7 @@ from src.config import load_config, load_watchlist, local_today
 from src.database import Database
 from src.detector import comparison_key, detect
 from src.summary import build_snapshots, build_summary, deliver_summary, summary_due
-from src.telegram import TelegramClient, deliver_signals, should_notify
+from src.telegram import TelegramClient, deliver_signals, is_sendable, should_notify
 
 ROOT = Path(__file__).resolve().parent
 
@@ -30,13 +31,18 @@ def load_secrets() -> dict[str, str]:
 
 def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.yaml',
              watchlist_path: Path = ROOT/'watchlist.csv', database_path: Path | None = None,
-             client=None, telegram=None, max_requests: int = 400, max_seconds: int = 420) -> int:
+             client=None, telegram=None, max_requests: int = 400, max_seconds: int = 420,
+             clock=None, require_canonical_database: bool = False) -> int:
     db = None
     run_id = uuid.uuid4().hex
+    started = time.monotonic()
+    clock = clock or (lambda: datetime.now(timezone.utc))
     try:
         config = load_config(config_path)
         if database_path is not None:
             config = replace(config, database_path=database_path)
+        if require_canonical_database and config.database_path.resolve() != (ROOT/'data/flights.db').resolve():
+            raise ValueError('Workflow database must be data/flights.db')
         watchlist = load_watchlist(watchlist_path, config)
         for error in watchlist.errors:
             print(error, flush=True)
@@ -46,7 +52,7 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
                 raise ValueError('Telegram credentials are missing')
         if client is None:
             client = AviasalesClient(requests.Session(), secrets['AVIASALES_TOKEN'],
-                                    max_requests=max_requests, max_seconds=max_seconds)
+                                    max_requests=max_requests, max_seconds=max_seconds, clock=clock)
         today = local_today(now, config.timezone)
         queries = build_queries(config, watchlist.rules, today)
         db = Database(config.database_path, config)
@@ -57,31 +63,45 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         history_cache = {}
         signals = []
         for offer in result.offers:
-            key = comparison_key(offer, today)
-            if key is not None and key not in history_cache:
-                history_cache[key] = db.history_daily_minima(key, today, config.history_window_days)
-            signal = detect(offer, watchlist.rules, history_cache.get(key, []), config)
+            if not is_sendable(offer, clock()):
+                continue
+            observation_day = local_today(offer.observed_at,config.timezone)
+            key = comparison_key(offer, observation_day)
+            cache_key = (key,observation_day)
+            if key is not None and cache_key not in history_cache:
+                history_cache[cache_key] = db.history_daily_minima(key, observation_day, config.history_window_days)
+            signal = detect(offer, watchlist.rules, history_cache.get(cache_key, []), config)
             if signal:
                 signals.append(signal)
         candidates = sum(should_notify(s, db.last_sent_price(s.offer.key), config.repeat_price_drop_percent) for s in signals)
         print(f'Notification candidates: {candidates}', flush=True)
-        snapshots = build_snapshots(result, watchlist.rules, today)
+        visible_result = replace(result,offers=[o for o in result.offers if is_sendable(o,clock())])
+        snapshots = build_snapshots(visible_result, watchlist.rules, today)
         db.save_snapshots(snapshots)
         if not dry_run and telegram is None:
-            telegram = TelegramClient(secrets['TELEGRAM_BOT_TOKEN'], secrets['TELEGRAM_CHAT_ID'])
-        sent, failed = deliver_signals(signals, db, telegram, now, config.repeat_price_drop_percent, dry_run)
+            remaining = max(1,int(540-(time.monotonic()-started)))
+            telegram = TelegramClient(secrets['TELEGRAM_BOT_TOKEN'], secrets['TELEGRAM_CHAT_ID'], max_seconds=remaining)
+        failed = 0
+        deferred = []
         sent_days = {today} if db.summary_sent(today) else set()
         source_available = not result.results or any(q.status != 'error' for q in result.results)
-        if not dry_run and config.daily_summary and source_available and summary_due(now,config.timezone,config.daily_summary_hour,sent_days):
+        delivery_now = clock()
+        if (not dry_run and config.daily_summary and source_available
+                and local_today(delivery_now,config.timezone) == today
+                and summary_due(delivery_now,config.timezone,config.daily_summary_hour,sent_days)):
             previous = [s for rule in watchlist.rules if (s := db.previous_snapshots(rule.rule_id, today)) is not None]
-            failed += not deliver_summary(build_summary(snapshots, previous, watchlist.rules), db, telegram, now).success
+            failed += not deliver_summary(build_summary(snapshots, previous, watchlist.rules), db, telegram, delivery_now).success
+        sent, alert_failures = deliver_signals(signals, db, telegram, now, config.repeat_price_drop_percent,
+                                             dry_run, clock=clock, deferred=deferred)
+        failed += alert_failures
         bad = sum(q.status != 'ok' for q in result.results)
         all_failed = bool(result.results) and all(q.status == 'error' for q in result.results)
-        status = 'error' if all_failed else ('degraded' if bad or failed or watchlist.errors else 'ok')
+        status = 'error' if all_failed else ('degraded' if bad or failed or deferred or watchlist.errors else 'ok')
         db.prune(now)
-        db.finish_run(run_id, status, datetime.now(timezone.utc), watchlist.errors + (['telegram_delivery_failed'] if failed else []))
+        db.finish_run(run_id, status, datetime.now(timezone.utc), watchlist.errors
+                      + (['telegram_delivery_failed'] if failed else []) + (['telegram_deferred'] if deferred else []))
         print(f'{status}: offers={len(result.offers)}, requests={sum(q.requests_count for q in result.results)}, failed/partial searches={bad}', flush=True)
-        print(f'Telegram delivered={sent}, failed={failed}; SQLite closed on exit', flush=True)
+        print(f'Telegram delivered={sent}, failed={failed}, deferred={len(deferred)}; SQLite closed on exit', flush=True)
         return 0 if status == 'ok' else 1
     except (ValueError, OSError, sqlite3.Error) as exc:
         # Exceptions from HTTP or arbitrary input must not expose credentials in console logs.
@@ -105,12 +125,14 @@ def main(argv=None) -> int:
     parser.add_argument('--database', type=Path)
     parser.add_argument('--max-requests', type=int, default=400)
     parser.add_argument('--max-seconds', type=int, default=420)
+    parser.add_argument('--require-canonical-database', action='store_true', help='Require data/flights.db before any workflow side effects')
     args = parser.parse_args(argv)
     if not 1 <= args.max_requests <= 1000 or not 1 <= args.max_seconds <= 480:
         parser.error('max-requests must be 1..1000 and max-seconds 1..480')
     return run_once(datetime.now(timezone.utc), args.dry_run, config_path=args.config,
                     watchlist_path=args.watchlist, database_path=args.database,
-                    max_requests=args.max_requests, max_seconds=args.max_seconds)
+                    max_requests=args.max_requests, max_seconds=args.max_seconds,
+                    require_canonical_database=args.require_canonical_database)
 
 
 if __name__ == '__main__':

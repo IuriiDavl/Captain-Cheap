@@ -41,3 +41,32 @@ def test_dry_run_does_not_acknowledge_notifications(tmp_path):
     assert deliver_signals([Signal(offer(),{'target'})],db,None,NOW,Decimal(5),dry_run=True)==(0,0)
     assert db.last_sent_price('fare') is None
     db.close()
+
+
+def test_known_expiry_is_rechecked_immediately_before_delivery(tmp_path):
+    from src.database import Database
+    from src.models import Signal
+    from src.telegram import deliver_signals
+    from datetime import timedelta
+    db=Database(tmp_path/'flights.db')
+    class Client:
+        def send_text(self,text): raise AssertionError('Expired offer must not be sent')
+    value=offer(expires_at=NOW+timedelta(minutes=2))
+    assert deliver_signals([Signal(value,{'target'})],db,Client(),NOW,Decimal(5),clock=lambda:NOW+timedelta(minutes=5))==(0,0)
+    assert db.last_sent_price(value.key) is None
+    db.close()
+
+
+def test_budget_exhaustion_defers_without_recording_failed_delivery(tmp_path):
+    from src.database import Database
+    from src.models import Signal
+    from src.telegram import deliver_signals
+    db=Database(tmp_path/'flights.db')
+    class Client:
+        can_send=False
+        def send_text(self,text): raise AssertionError('No request budget remains')
+    deferred=[]
+    assert deliver_signals([Signal(offer(),{'target'})],db,Client(),NOW,Decimal(5),deferred=deferred)==(0,0)
+    assert deferred==['fare']
+    assert db.connection.execute('SELECT count(*) FROM notifications').fetchone()[0]==0
+    db.close()

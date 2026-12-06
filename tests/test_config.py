@@ -77,10 +77,10 @@ def test_bad_global_config_and_csv_header_fail(tmp_path):
         load_watchlist(p)
 
 
-def test_yaml_defaults_and_user_watchlist():
+def test_yaml_defaults_and_fixed_watchlist(tracker_files):
     load_config, load_watchlist, _ = load_module()
-    c = load_config(Path('config.yaml'))
+    c = load_config(tracker_files['config_path'])
     assert c.discount_percent == Decimal('30')
     assert c.repeat_price_drop_percent == Decimal('5')
     assert c.timezone == 'Asia/Novosibirsk'
-    assert len(load_watchlist(Path('watchlist.csv')).rules) == 8
+    assert len(load_watchlist(tracker_files['watchlist_path']).rules) == 2

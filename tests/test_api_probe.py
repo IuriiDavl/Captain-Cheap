@@ -214,3 +214,19 @@ def test_window_mode_covers_exactly_thirty_days_across_year(probe):
     assert max(days) == '2027-01-04'
     assert '2027-01-05' not in days
     assert all(q['params']['unique'] == 'true' for q in matrix)
+
+
+def test_long_rate_limit_blocks_subsequent_probe_requests(probe):
+    transport=Transport(Response(429,headers={'Retry-After':'60'}))
+    c=make_client(probe,transport)
+    assert c.fetch('prices_for_dates',{'origin':'OVB'})['status']=='rate_limited'
+    assert c.fetch('prices_for_dates',{'origin':'BAX'})['status']=='rate_limited'
+    assert len(transport.calls)==1
+
+
+def test_unintended_truncation_makes_probe_cli_unsuccessful(probe,tmp_path,monkeypatch):
+    monkeypatch.setattr(probe,'ROOT',tmp_path)
+    monkeypatch.setattr(probe,'load_token',lambda:'synthetic-secret')
+    monkeypatch.setattr(probe,'build_matrix',lambda *a:[{'endpoint':'prices_for_dates','label':'coverage_month','params':{'origin':'OVB'}}])
+    monkeypatch.setattr(probe,'fetch_pages',lambda *a,**kw:[{'status':'ok','label':'coverage_month','params':{'origin':'OVB'},'records':[],'pagination_truncated':True}])
+    assert probe.main(['--output',str(tmp_path/'.local/report.json')])==1

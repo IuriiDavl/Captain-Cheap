@@ -85,3 +85,20 @@ def test_return_may_be_outside_hot_window():
         def fetch(self, query, now):
             return QueryResult(query, [offer(trip_type='round_trip', return_date=date(2027, 2, 1))])
     assert len(collect(Client(), [q], [], NOW).offers) == 1
+
+
+def test_merged_price_keeps_its_own_stops_link_and_freshness_in_both_orders():
+    from src.collector import collect
+    from src.models import QueryResult, SearchQuery
+    from dataclasses import replace
+    q=SearchQuery('OVB','BKK','one_way',date(2026,12,6),date(2027,1,5))
+    cheap=offer(price=Decimal(9000),stops=None,is_special=True,booking_url='https://www.aviasales.ru/search/cheap')
+    direct=offer(price=Decimal(12000),stops=0,booking_url='https://www.aviasales.ru/search/direct',source_updated_at=NOW)
+    for pair in [(cheap,direct),(direct,cheap)]:
+        class Client:
+            def __init__(self): self.values=iter(pair)
+            def fetch(self,query,now): return QueryResult(query,[next(self.values)])
+        result=collect(Client(),[q,replace(q,kind='specials')],[],NOW)
+        chosen=result.offers[0]
+        assert chosen.price==9000 and chosen.stops is None
+        assert chosen.booking_url.endswith('/cheap') and chosen.source_updated_at is None

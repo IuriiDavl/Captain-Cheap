@@ -44,7 +44,7 @@ def normalize_offer(raw: dict, query: SearchQuery, now: datetime, currency: str 
         if currency != 'rub' or raw.get('currency', currency) != 'rub' or isinstance(raw.get('price'), bool):
             return None
         price = Decimal(str(raw['price']))
-        if not price.is_finite() or price <= 0 or price != price.quantize(Decimal('.01')):
+        if not price.is_finite() or price <= 0 or price > Decimal(2**63-1)/100 or price != price.quantize(Decimal('.01')):
             return None
         departure = timestamp(raw['departure_at'])
         returning = timestamp(raw.get('return_at'))
@@ -66,7 +66,7 @@ def normalize_offer(raw: dict, query: SearchQuery, now: datetime, currency: str 
         key = stable_key(('aviasales', query.origin, raw['destination'],
                           departure.astimezone(timezone.utc).isoformat(),
                           returning.astimezone(timezone.utc).isoformat() if returning else None,
-                          trip_type, airline, flight))
+                          trip_type, airline, flight, stops, return_stops))
         return Offer(
             key=key, origin=query.origin, destination=raw['destination'], departure_date=departure.date(),
             return_date=returning.date() if returning else None, trip_type=trip_type,
@@ -83,7 +83,7 @@ def normalize_offer(raw: dict, query: SearchQuery, now: datetime, currency: str 
 
 class AviasalesClient:
     def __init__(self, session, token: str, capabilities: ApiCapabilities | None = None,
-                 *, page_size=1000, max_pages=10, **http_options):
+                 *, page_size=1000, max_pages=10, clock=None, **http_options):
         if not token:
             raise ValueError('AVIASALES_TOKEN is missing')
         self.capabilities = capabilities or ApiCapabilities()
@@ -91,6 +91,7 @@ class AviasalesClient:
         self._token = token
         self.page_size = page_size
         self.max_pages = max_pages
+        self.clock = clock
 
     @property
     def requests_count(self) -> int:
@@ -140,16 +141,17 @@ class AviasalesClient:
                     failed = True
                     break
                 completed_pages += 1
+                observed_at = self.clock() if self.clock is not None else now
                 for raw in payload['data']:
-                    offer = normalize_offer(raw, query, now, payload['currency']) if isinstance(raw, dict) else None
+                    offer = normalize_offer(raw, query, observed_at, payload['currency']) if isinstance(raw, dict) else None
                     if offer is None:
                         result.errors.append('invalid_offer')
                         continue
                     if not query.start <= offer.departure_date < query.end_exclusive:
                         continue
-                    if offer.expires_at and offer.expires_at <= now:
+                    if offer.expires_at and offer.expires_at <= observed_at:
                         continue
-                    if offer.departure_at and offer.departure_at <= now:
+                    if offer.departure_at and offer.departure_at <= observed_at:
                         continue
                     # Do not let a reflected credential reach the public database via a link.
                     if offer.booking_url and self._token in offer.booking_url:

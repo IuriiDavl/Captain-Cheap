@@ -52,12 +52,9 @@ def collect(client, queries: list[SearchQuery], rules: list[WatchRule], now: dat
             if previous is None:
                 unique[offer.key] = offer
             else:
-                richer = offer if offer.stops is not None else previous
                 cheapest = min((previous, offer), key=lambda o: o.price)
-                unique[offer.key] = replace(richer, price=cheapest.price,
-                    booking_url=cheapest.booking_url or richer.booking_url,
-                    is_special=previous.is_special or offer.is_special,
-                    observed_at=max(previous.observed_at, offer.observed_at))
+                # Never attach another cached observation's stops/link/freshness to this price.
+                unique[offer.key] = replace(cheapest, is_special=previous.is_special or offer.is_special)
     by_query = {result.query: result.status for result in results}
     return CollectionResult(results, list(unique.values()),
         {r.rule_id: [o.key for o in unique.values() if matches_rule(o, r, today)] for r in rules},

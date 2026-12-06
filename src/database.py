@@ -154,7 +154,9 @@ class Database:
     def save_snapshots(self, snapshots: list[DailySnapshot]) -> None:
         with self.connection:
             for s in snapshots:
-                self.connection.execute('INSERT OR REPLACE INTO daily_snapshots VALUES(?,?,?,?)',
+                self.connection.execute('''INSERT INTO daily_snapshots VALUES(?,?,?,?)
+                    ON CONFLICT(rule_id,local_day) DO UPDATE SET status=excluded.status,payload=excluded.payload
+                    WHERE excluded.status='ok' OR daily_snapshots.status<>'ok' ''',
                     (s.rule_id, s.day.isoformat(), s.status, encode_offer(s.offer) if s.offer else None))
 
     def previous_snapshots(self, rule_id: str, before: date) -> DailySnapshot | None:

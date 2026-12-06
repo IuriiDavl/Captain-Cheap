@@ -61,6 +61,7 @@ class Probe:
         self.deadline = time.monotonic() + max_seconds
         self.requests_count = 0
         self.auth_failed = False
+        self.rate_limited_until = 0.0
 
     def fetch(self, endpoint: str, params: dict) -> dict:
         if endpoint not in ENDPOINTS or 'token' in params:
@@ -68,6 +69,9 @@ class Probe:
         result = {'endpoint': endpoint, 'params': params.copy(), 'status': 'not_started',
                   'records': [], 'attempts': 0, 'observed_at': datetime.now(timezone.utc).isoformat()}
         for attempt in range(self.attempts):
+            if time.monotonic() < self.rate_limited_until:
+                result['status'] = 'rate_limited'
+                break
             if self.requests_count >= self.max_requests or time.monotonic() >= self.deadline:
                 result['status'] = 'budget_exhausted'
                 break
@@ -133,8 +137,12 @@ class Probe:
                                       records=[{key: row[key] for key in FIELDS if key in row} for row in payload['data']])
                     break
             if attempt + 1 == self.attempts:
+                if result['status'] == 'rate_limited':
+                    self.rate_limited_until = time.monotonic() + wait
                 break
             if wait > 30 or time.monotonic() + wait >= self.deadline:
+                if result['status'] == 'rate_limited':
+                    self.rate_limited_until = time.monotonic() + wait
                 break
             self.sleep(wait)
         return redact(result, self.token)
@@ -303,7 +311,8 @@ def main(argv=None) -> int:
             break
     ok = sum(result['status'] == 'ok' for result in report['results'])
     print(f'Completed {client.requests_count} HTTP requests; {ok}/{len(report["results"])} successful page responses. Saved locally: {output.name}', flush=True)
-    return 0 if all(r['status'] == 'ok' for r in report['results']) and len(matrix) == index else 1
+    complete = all(r['status'] == 'ok' and (not r.get('pagination_truncated') or r['label'] == 'pagination_probe') for r in report['results'])
+    return 0 if complete and len(matrix) == index else 1
 
 
 if __name__ == '__main__':

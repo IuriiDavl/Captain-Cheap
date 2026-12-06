@@ -25,12 +25,21 @@ class SafeHTTP:
         self.sleep = sleep
         self.requests_count = 0
         self.auth_failed = False
+        self.rate_limited_until = 0.0
+
+    @property
+    def can_request(self) -> bool:
+        return (not self.auth_failed and self.requests_count < self.max_requests
+                and time.monotonic() >= self.rate_limited_until
+                and time.monotonic() + self.interval < self.deadline)
 
     def request(self, method: str, url: str, **kwargs) -> HttpResult:
         error = 'network_error'
         for attempt in range(3):
             if self.auth_failed:
                 return HttpResult(None, 'auth_error')
+            if time.monotonic() < self.rate_limited_until:
+                return HttpResult(None, 'rate_limited')
             if self.requests_count >= self.max_requests or time.monotonic() + self.interval >= self.deadline:
                 return HttpResult(None, 'request_budget_exhausted')
             self.sleep(self.interval)
@@ -76,6 +85,8 @@ class SafeHTTP:
                         return HttpResult(None, 'invalid_schema')
                     return HttpResult(payload, None)
             if attempt == 2 or wait > 30 or time.monotonic() + wait >= self.deadline:
+                if error == 'rate_limited':
+                    self.rate_limited_until = time.monotonic() + wait
                 break
             self.sleep(wait)
         return HttpResult(None, error)

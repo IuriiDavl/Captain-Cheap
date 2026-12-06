@@ -119,3 +119,32 @@ def test_exact_date_hot_query_uses_unique_true():
     assert result.status == 'ok'
     assert session.calls[0][2]['params']['departure_at'] == '2026-12-06'
     assert session.calls[0][2]['params']['unique'] == 'true'
+
+
+def test_huge_integral_price_is_rejected_without_aborting_good_rows():
+    session=Session(response(payload={'success':True,'currency':'rub','data':[raw_offer(price=10**18),raw_offer()]}),response())
+    result=client(session).fetch(query(),NOW)
+    assert result.status=='partial'
+    assert len(result.offers)==1 and result.offers[0].price==10000
+
+
+def test_known_and_unknown_stops_are_distinct_stable_itineraries():
+    from src.aviasales import normalize_offer
+    a=normalize_offer(raw_offer(transfers=0),query(),NOW)
+    b=normalize_offer(raw_offer(transfers=None),query(),NOW)
+    assert a.key!=b.key
+
+
+def test_long_retry_after_suspends_next_route_request():
+    session=Session(response(429,headers={'Retry-After':'60'}))
+    c=client(session)
+    assert c.fetch(query(),NOW).status=='error'
+    assert c.fetch(query(destination='MOW'),NOW).status=='error'
+    assert len(session.calls)==1
+
+
+def test_response_expiry_and_observation_use_current_page_clock():
+    from datetime import timedelta
+    payload={'success':True,'currency':'rub','data':[raw_offer(expires_at=(NOW+timedelta(minutes=2)).isoformat())]}
+    result=client(Session(response(payload=payload),response()),clock=lambda:NOW+timedelta(minutes=5)).fetch(query(),NOW)
+    assert result.status=='ok' and not result.offers

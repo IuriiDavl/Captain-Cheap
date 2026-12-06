@@ -33,7 +33,7 @@ jobs:
           AVIASALES_TOKEN: ${{ secrets.AVIASALES_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python main.py
+        run: python main.py --require-canonical-database
       - name: Save closed SQLite
         id: save
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}

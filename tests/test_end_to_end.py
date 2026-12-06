@@ -4,7 +4,7 @@ from datetime import timedelta
 from tests.helpers import NOW, offer
 
 
-def test_two_runs_preserve_history_and_suppress_duplicates(tmp_path):
+def test_two_runs_preserve_history_and_suppress_duplicates(tmp_path, tracker_files):
     from main import run_once
     from src.models import DeliveryResult, QueryResult
     import sqlite3
@@ -20,11 +20,13 @@ def test_two_runs_preserve_history_and_suppress_duplicates(tmp_path):
     cfg=tmp_path/'config.yaml'
     cfg.write_text('hot_deals:\n  enabled: false\n',encoding='utf-8')
     tg=Telegram()
-    kwargs=dict(config_path=cfg,database_path=tmp_path/'flights.db',client=Source(),telegram=tg)
+    kwargs=dict(config_path=cfg,watchlist_path=tracker_files['watchlist_path'],database_path=tmp_path/'flights.db',client=Source(),telegram=tg,clock=lambda:NOW)
     assert run_once(NOW,False,**kwargs)==0
     assert len(tg.messages)==2  # one merged alert and one daily summary
+    kwargs['clock']=lambda:NOW+timedelta(hours=1)
     assert run_once(NOW+timedelta(hours=1),False,**kwargs)==0
     assert len(tg.messages)==2
+    kwargs['clock']=lambda:NOW+timedelta(days=1)
     assert run_once(NOW+timedelta(days=1),False,**kwargs)==0
     assert len(tg.messages)==3
     from src.database import Database
@@ -38,7 +40,7 @@ def test_two_runs_preserve_history_and_suppress_duplicates(tmp_path):
     db.close()
 
 
-def test_partial_source_failure_preserves_healthy_routes(tmp_path):
+def test_partial_source_failure_preserves_healthy_routes(tmp_path, tracker_files):
     from main import run_once
     from src.models import QueryResult
     import sqlite3
@@ -48,7 +50,7 @@ def test_partial_source_failure_preserves_healthy_routes(tmp_path):
             return QueryResult(query,[offer()] if query.destination=='BKK' else [])
     cfg=tmp_path/'config.yaml'
     cfg.write_text('hot_deals:\n  enabled: false\n',encoding='utf-8')
-    assert run_once(NOW,True,config_path=cfg,database_path=tmp_path/'flights.db',client=Source())==1
+    assert run_once(NOW,True,config_path=cfg,watchlist_path=tracker_files['watchlist_path'],database_path=tmp_path/'flights.db',client=Source(),clock=lambda:NOW)==1
     with sqlite3.connect(tmp_path/'flights.db') as db:
         assert db.execute('SELECT count(*) FROM price_history').fetchone()[0]==1
         assert db.execute('SELECT status FROM run_logs').fetchone()[0]=='degraded'
@@ -71,7 +73,7 @@ def test_csv_disable_add_and_price_change_apply_on_next_run(tmp_path):
     watch=tmp_path/'watch.csv'
     watch.write_text(HEADER+'1,OVB,BKK,Bangkok,5000,30,one_way,1\n',encoding='utf-8')
     source=Source(); tg=Telegram()
-    kwargs=dict(config_path=cfg,watchlist_path=watch,database_path=tmp_path/'flights.db',client=source,telegram=tg)
+    kwargs=dict(config_path=cfg,watchlist_path=watch,database_path=tmp_path/'flights.db',client=source,telegram=tg,clock=lambda:NOW)
     assert run_once(NOW,False,**kwargs)==0
     assert len(tg.messages)==1  # summary only: target not reached
     watch.write_text(HEADER+'0,OVB,BKK,Bangkok,5000,30,one_way,1\n',encoding='utf-8')
@@ -105,6 +107,8 @@ def test_ten_day_archive_enables_historical_signal_without_target(tmp_path):
     cfg=tmp_path/'config.yaml'; cfg.write_text('hot_deals:\n  enabled: false\n',encoding='utf-8')
     watch=tmp_path/'watch.csv'; watch.write_text(HEADER+'1,OVB,BKK,Bangkok,,30,one_way,1\n',encoding='utf-8')
     tg=Telegram()
-    assert run_once(NOW,False,config_path=cfg,watchlist_path=watch,database_path=path,client=Source(),telegram=tg)==0
-    assert 'Сильная скидка' in tg.messages[0]
-    assert 'Историческая медиана: 10 000 ₽' in tg.messages[0]
+    assert run_once(NOW,False,config_path=cfg,watchlist_path=watch,database_path=path,client=Source(),telegram=tg,clock=lambda:NOW)==0
+    alerts=[text for text in tg.messages if text.startswith('🔥')]
+    assert len(alerts)==1
+    assert 'Сильная скидка' in alerts[0]
+    assert 'Историческая медиана: 10 000 ₽' in alerts[0]

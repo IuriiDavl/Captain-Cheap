@@ -91,23 +91,46 @@ class TelegramClient:
                 return DeliveryResult(False, 'telegram_api_error')
         return DeliveryResult(True)
 
+    @property
+    def can_send(self) -> bool:
+        return self.http.can_request
+
 
 def should_notify(signal: Signal, last_sent_price: Decimal | None, drop_percent: Decimal) -> bool:
     return bool(signal.reasons) and (last_sent_price is None or signal.offer.price*100 <= last_sent_price*(100-drop_percent))
 
 
+def is_sendable(offer, now: datetime) -> bool:
+    return (offer.departure_date >= now.astimezone(ZoneInfo('Asia/Novosibirsk')).date()
+            and (offer.departure_at is None or offer.departure_at > now)
+            and (offer.expires_at is None or offer.expires_at > now))
+
+
 def deliver_signals(signals: list[Signal], database, client: TelegramClient | None, now: datetime,
-                    drop_percent: Decimal, dry_run: bool = False) -> tuple[int, int]:
+                    drop_percent: Decimal, dry_run: bool = False, *, clock=None,
+                    deferred: list[str] | None = None) -> tuple[int, int]:
     sent = failed = 0
     if dry_run:
         return sent, failed
+    clock = clock or (lambda: now)
     for signal in signals:
         o = signal.offer
         if not should_notify(signal, database.last_sent_price(o.key), drop_percent):
             continue
+        delivery_now = clock()
+        if not is_sendable(o, delivery_now):
+            continue
+        if not getattr(client, 'can_send', True):
+            if deferred is not None:
+                deferred.append(o.key)
+            continue
         delivery = client.send_text(format_offer(signal, 'Asia/Novosibirsk'))
+        if delivery.error == 'request_budget_exhausted':
+            if deferred is not None:
+                deferred.append(o.key)
+            continue
         database.record_delivery('offer:'+stable_key((o.key,o.price)), o.key, signal.reasons,
-                                 o.price, delivery, now, expires_on=o.departure_date)
+                                 o.price, delivery, delivery_now, expires_on=o.departure_date)
         sent += delivery.success
         failed += not delivery.success
     return sent, failed
