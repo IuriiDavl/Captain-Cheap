@@ -98,12 +98,19 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         bad = sum(q.status != 'ok' for q in result.results)
         all_failed = bool(result.results) and all(q.status == 'error' for q in result.results)
         status = 'error' if all_failed else ('degraded' if bad or failed or deferred or watchlist.errors else 'ok')
+        invalid_rows_only = [q for q in result.results
+                             if q.status == 'partial' and set(q.errors) == {'invalid_offer'}]
+        source_failed = any(q.status != 'ok' and q not in invalid_rows_only for q in result.results)
+        # A usable collection with rejected individual rows is a warning, not a failed job.
+        source_failed = source_failed or bool(bad and not result.offers)
+        if invalid_rows_only:
+            print(f'::warning::Invalid source rows skipped in {len(invalid_rows_only)} searches; results remain partial.', flush=True)
         db.prune(now)
         db.finish_run(run_id, status, datetime.now(timezone.utc), watchlist.errors
                       + (['telegram_delivery_failed'] if failed else []) + (['telegram_deferred'] if deferred else []))
         print(f'{status}: offers={len(result.offers)}, requests={sum(q.requests_count for q in result.results)}, failed/partial searches={bad}', flush=True)
         print(f'Telegram delivered={sent}, failed={failed}, deferred={len(deferred)}; SQLite closed on exit', flush=True)
-        return 0 if status == 'ok' else 1
+        return 1 if source_failed or failed or deferred or watchlist.errors else 0
     except (ValueError, OSError, sqlite3.Error) as exc:
         # Exceptions from HTTP or arbitrary input must not expose credentials in console logs.
         print(f'Run failed: {type(exc).__name__}; check configuration and writable SQLite path', flush=True)

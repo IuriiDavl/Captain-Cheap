@@ -76,3 +76,28 @@ def test_summary_precedes_many_alerts_and_uses_remaining_budget(tmp_path,monkeyp
     assert captured['budget']>180
     assert 'Ежедневная сводка' in captured['texts'][0]
     assert len(captured['texts'])==3  # summary + two cheapest, including target alerts
+
+
+def test_invalid_source_rows_warn_but_do_not_fail_healthy_collection(tmp_path, tracker_files, capsys):
+    import main
+    from src.models import QueryResult
+    import sqlite3
+    class Source:
+        def fetch(self, query, now):
+            return QueryResult(query, [offer()], status='partial', errors=['invalid_offer'])
+    assert main.run_once(NOW, True, **tracker_files, client=Source(), clock=lambda:NOW) == 0
+    assert '::warning::' in capsys.readouterr().out
+    with sqlite3.connect(tracker_files['database_path']) as db:
+        assert db.execute('SELECT status FROM run_logs').fetchone()[0] == 'degraded'
+
+
+def test_partial_transport_failure_and_all_invalid_rows_still_fail(tracker_files):
+    import main
+    from src.models import QueryResult
+    for errors, offers in [(['network_error', 'invalid_offer'], [offer()]),
+                           (['pagination_truncated'], [offer()]),
+                           (['invalid_offer'], [])]:
+        class Source:
+            def fetch(self, query, now):
+                return QueryResult(query, offers, status='partial', errors=errors)
+        assert main.run_once(NOW, True, **tracker_files, client=Source(), clock=lambda:NOW) == 1
