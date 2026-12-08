@@ -16,7 +16,7 @@ def history(count=10, price=10000):
 def detect(price, hist=None, **changes):
     from src.detector import detect as detector
     from src.models import AppConfig
-    return detector(offer(price=Decimal(price), **changes), [], history() if hist is None else hist, AppConfig())
+    return detector(offer(price=Decimal(price), **changes), [rule(max_price=None, max_stops=None)], history() if hist is None else hist, AppConfig())
 
 
 def test_thirty_percent_boundary():

@@ -13,8 +13,7 @@ from src.models import AppConfig, DailyMinimum, Offer, Signal, WatchRule
 def detect(offer: Offer, rules: list[WatchRule], history: list[DailyMinimum], config: AppConfig) -> Signal | None:
     today = local_today(offer.observed_at, config.timezone)
     matched = [rule for rule in rules if matches_rule(offer, rule, today)]
-    hot = config.hot_enabled and offer.origin in config.origins and today <= offer.departure_date < today + timedelta(days=config.hot_days)
-    if not hot and not matched:
+    if not matched:
         return None
     reasons = set()
     if offer.is_special:
@@ -36,3 +35,27 @@ def detect(offer: Offer, rules: list[WatchRule], history: list[DailyMinimum], co
             if offer.price < min(days.values()):
                 reasons.add('historical_low')
     return Signal(offer, reasons, baseline, discount) if reasons else None
+
+
+def select_signals(signals: list[Signal]) -> list[Signal]:
+    """Keep two cheapest hot signals per route/type before delivery deduplication.
+
+    Target alerts are independent: removing a hot reason must not suppress them.
+    Collection has already merged observations with the same stable offer key.
+    """
+    hot_reasons = {'special', 'discount', 'historical_low'}
+    counts = {}
+    selected = []
+    for signal in sorted(signals, key=lambda s: (s.offer.price, s.offer.departure_date,
+                                                s.offer.return_date or s.offer.departure_date, s.offer.key)):
+        o = signal.offer
+        group = (o.origin, o.destination, o.trip_type)
+        reasons = set(signal.reasons)
+        if reasons & hot_reasons:
+            count = counts.get(group, 0)
+            counts[group] = count + 1
+            if count >= 2:
+                reasons -= hot_reasons
+        if reasons:
+            selected.append(Signal(o, reasons, signal.median, signal.discount_percent))
+    return selected

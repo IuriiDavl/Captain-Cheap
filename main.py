@@ -16,7 +16,7 @@ from src.aviasales import AviasalesClient
 from src.collector import build_queries, collect
 from src.config import load_config, load_watchlist, local_today
 from src.database import Database
-from src.detector import comparison_key, detect
+from src.detector import comparison_key, detect, select_signals
 from src.summary import build_snapshots, build_summary, deliver_summary, summary_due
 from src.telegram import TelegramClient, deliver_signals, is_sendable, should_notify
 
@@ -73,6 +73,7 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
             signal = detect(offer, watchlist.rules, history_cache.get(cache_key, []), config)
             if signal:
                 signals.append(signal)
+        signals = select_signals(signals)
         candidates = sum(should_notify(s, db.last_sent_price(s.offer.key), config.repeat_price_drop_percent) for s in signals)
         print(f'Notification candidates: {candidates}', flush=True)
         visible_result = replace(result,offers=[o for o in result.offers if is_sendable(o,clock())])
