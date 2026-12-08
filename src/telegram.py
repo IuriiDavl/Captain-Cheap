@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+import re
 from zoneinfo import ZoneInfo
 
 import requests
@@ -69,6 +70,37 @@ def split_text(text: str, limit: int = 3500) -> list[str]:
     return parts
 
 
+def linked_parts(text: str, limit: int = 3500) -> list[tuple[str, list[dict]]]:
+    """Hide booking URLs with text_link entities; offsets use Telegram UTF-16 units."""
+    parts = []
+    buffer = ''
+    entities = []
+    units = 0
+
+    def append(value, url=None):
+        nonlocal buffer, entities, units
+        size = len(value.encode('utf-16-le')) // 2
+        if units + size > limit:
+            parts.append((buffer, entities))
+            buffer, entities, units = '', [], 0
+        if url:
+            entities.append({'type': 'text_link', 'offset': units, 'length': size, 'url': url})
+        buffer += value
+        units += size
+
+    end = 0
+    for match in re.finditer(r'(?:Проверить цену: )?(https://[^\s]+)', text):
+        for char in text[end:match.start()]:
+            append(char)
+        append('Проверить цену', match.group(1))
+        end = match.end()
+    for char in text[end:]:
+        append(char)
+    if buffer:
+        parts.append((buffer, entities))
+    return parts
+
+
 class TelegramClient:
     def __init__(self, token: str, chat_id: str, *, session=None, **http_options):
         if not token or not chat_id:
@@ -82,9 +114,10 @@ class TelegramClient:
     def send_text(self, text: str) -> DeliveryResult:
         if not text:
             return DeliveryResult(False, 'empty_message')
-        for part in split_text(text):
+        for part, entities in linked_parts(text):
             response = self.http.request('POST', self._url, json={
-                'chat_id': self._chat_id, 'text': part, 'link_preview_options': {'is_disabled': True}})
+                'chat_id': self._chat_id, 'text': part, 'entities': entities,
+                'link_preview_options': {'is_disabled': True}})
             if response.error:
                 return DeliveryResult(False, response.error)
             if response.payload.get('ok') is not True:

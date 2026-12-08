@@ -54,3 +54,32 @@ def test_telegram_retry_after_from_json_is_respected():
     client = TelegramClient('token','chat',session=session,sleep=waits.append,interval=0)
     assert client.send_text('Hello').success
     assert 2 in waits
+
+
+def test_long_links_are_hidden_and_offsets_account_for_emoji():
+    from src.telegram import TelegramClient
+    url = 'https://www.aviasales.ru/search/test?x=1&long=' + 'a'*5000
+    session = Session(response(payload={'ok': True}))
+    client = TelegramClient('token', 'chat', session=session, interval=0)
+    assert client.send_text('🔥 Цена\nПроверить цену: '+url).success
+    payload = session.calls[0][2]['json']
+    assert url not in payload['text']
+    assert len(session.calls) == 1
+    entity = payload['entities'][0]
+    assert entity['type'] == 'text_link' and entity['url'] == url
+    encoded = payload['text'].encode('utf-16-le')
+    assert encoded[entity['offset']*2:(entity['offset']+entity['length'])*2].decode('utf-16-le') == 'Проверить цену'
+
+
+def test_link_labels_are_not_split_at_message_boundary():
+    from src.telegram import linked_parts
+    url = 'https://www.aviasales.ru/search/test'
+    parts = linked_parts('🔥'*1748 + url + '\n' + url)
+    assert len(parts) == 2
+    assert ''.join(text for text, _ in parts) == '🔥'*1748 + 'Проверить цену\nПроверить цену'
+    assert sum(len(entities) for _, entities in parts) == 2
+    for text, entities in parts:
+        encoded = text.encode('utf-16-le')
+        assert len(encoded)//2 <= 3500
+        for entity in entities:
+            assert encoded[entity['offset']*2:(entity['offset']+entity['length'])*2].decode('utf-16-le') == 'Проверить цену'
