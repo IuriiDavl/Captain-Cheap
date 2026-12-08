@@ -1,0 +1,21 @@
+name: Cron diagnostic
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show trigger and UTC time
+        env:
+          TRIGGER_EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          printf 'Event: %s\nSchedule: %s\n' "$TRIGGER_EVENT" "$SCHEDULE"
+          date -u '+UTC: %Y-%m-%dT%H:%M:%SZ'
