@@ -16,7 +16,7 @@ def test_hot_signals_require_matching_watchlist_filters():
     assert detect(offer(is_special=True), [], [], AppConfig()) is None
 
 
-def test_two_cheapest_per_route_and_type_keep_target_outside_selection():
+def test_two_cheapest_per_route_and_type_including_target():
     from src.detector import select_signals
     from src.models import Signal
     values = [Signal(offer(key=str(i), price=Decimal(100+i)), {'special', 'discount'}) for i in range(5)]
@@ -26,7 +26,7 @@ def test_two_cheapest_per_route_and_type_keep_target_outside_selection():
     selected = select_signals(list(reversed(values)))
     assert {s.offer.key: s.reasons for s in selected} == {
         '0': {'special', 'discount'}, '1': {'special', 'discount'},
-        '3': {'target'}, 'bax': {'special'}, 'rt': {'special'}}
+        'bax': {'special'}, 'rt': {'special'}}
 
 
 def test_top_two_are_chosen_before_delivery_dedup_without_backfill(tmp_path):
@@ -35,7 +35,7 @@ def test_top_two_are_chosen_before_delivery_dedup_without_backfill(tmp_path):
     from src.database import Database
     from src.telegram import deliver_signals
     db = Database(tmp_path/'flights.db')
-    values = [Signal(offer(key=str(i), price=Decimal(100+i)), {'special'}) for i in range(4)]
+    values = [Signal(offer(key=str(i), price=Decimal(100+i)), {'target'}) for i in range(4)]
     class Client:
         def __init__(self): self.calls = 0
         def send_text(self, text): self.calls += 1; return DeliveryResult(True)
@@ -54,12 +54,12 @@ def test_pipeline_filters_routes_and_caps_before_repeat_check(tmp_path):
     cfg = tmp_path/'config.yaml'
     cfg.write_text('notifications:\n  daily_summary: false\n', encoding='utf-8')
     watch = tmp_path/'watch.csv'
-    watch.write_text(HEADER+'1,ALL,BKK,Bangkok,,30,one_way,1\n'
+    watch.write_text(HEADER+'1,ALL,BKK,Bangkok,5000,30,one_way,1\n'
                      +'0,ALL,LED,Disabled,,30,one_way,1\n', encoding='utf-8')
     class Source:
         def fetch(self, query, now):
             return QueryResult(query, [offer(key=f'{query.origin}-{dest}-{i}', origin=query.origin,
-                destination=dest, price=Decimal(100+i), is_special=True,
+                destination=dest, price=Decimal(100+i), is_special=False,
                 departure_date=offer().departure_date+timedelta(days=i))
                 for dest in ('BKK', 'LED') for i in range(5)])
     class Client:

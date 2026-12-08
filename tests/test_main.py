@@ -75,4 +75,4 @@ def test_summary_precedes_many_alerts_and_uses_remaining_budget(tmp_path,monkeyp
     assert main.run_once(NOW,False,**tracker_files,client=Source(),clock=lambda:NOW)==0
     assert captured['budget']>180
     assert 'Ежедневная сводка' in captured['texts'][0]
-    assert len(captured['texts'])==155
+    assert len(captured['texts'])==3  # summary + two cheapest, including target alerts

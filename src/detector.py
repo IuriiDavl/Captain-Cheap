@@ -38,24 +38,19 @@ def detect(offer: Offer, rules: list[WatchRule], history: list[DailyMinimum], co
 
 
 def select_signals(signals: list[Signal]) -> list[Signal]:
-    """Keep two cheapest hot signals per route/type before delivery deduplication.
+    """Keep two cheapest signals per route/type before delivery deduplication.
 
-    Target alerts are independent: removing a hot reason must not suppress them.
+    All alert reasons share the same limit, including target-price alerts.
     Collection has already merged observations with the same stable offer key.
     """
-    hot_reasons = {'special', 'discount', 'historical_low'}
     counts = {}
     selected = []
     for signal in sorted(signals, key=lambda s: (s.offer.price, s.offer.departure_date,
                                                 s.offer.return_date or s.offer.departure_date, s.offer.key)):
         o = signal.offer
         group = (o.origin, o.destination, o.trip_type)
-        reasons = set(signal.reasons)
-        if reasons & hot_reasons:
-            count = counts.get(group, 0)
-            counts[group] = count + 1
-            if count >= 2:
-                reasons -= hot_reasons
-        if reasons:
-            selected.append(Signal(o, reasons, signal.median, signal.discount_percent))
+        if not signal.reasons or counts.get(group, 0) >= 2:
+            continue
+        counts[group] = counts.get(group, 0) + 1
+        selected.append(signal)
     return selected
