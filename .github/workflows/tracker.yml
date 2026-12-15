@@ -16,7 +16,10 @@ jobs:
   tracker:
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
+      saved: ${{ steps.save.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,10 +33,11 @@ jobs:
         id: collect
         continue-on-error: true
         env:
+          PAGES_URL: ${{ vars.PAGES_URL }}
           AVIASALES_TOKEN: ${{ secrets.AVIASALES_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python main.py --require-canonical-database
+        run: python main.py --require-canonical-database --site-output "$RUNNER_TEMP/board/data.json"
       - name: Save closed SQLite
         id: save
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
@@ -50,6 +54,35 @@ jobs:
           path: data/flights.db
           if-no-files-found: ignore
           retention-days: 1
+      - name: Prepare public files
+        id: prepare
+        if: ${{ !cancelled() && vars.PAGES_ENABLED == 'true' && steps.save.outcome == 'success' }}
+        run: |
+          site="$RUNNER_TEMP/board"
+          test -s "$site/data.json"
+          python -m json.tool "$site/data.json" > /dev/null
+          cp web/index.html web/app.mjs web/details.mjs web/styles.css "$site/"
+      - name: Upload public files
+        id: upload
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/board
       - name: Propagate tracker or persistence failure
         if: ${{ !cancelled() && (steps.collect.outcome != 'success' || steps.save.outcome != 'success') }}
         run: exit 1
+
+  deploy:
+    needs: tracker
+    if: ${{ !cancelled() && needs.tracker.outputs.saved == 'success' && needs.tracker.outputs.uploaded == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -36,4 +36,3 @@ def test_sparse_history(tmp_path):
     route = json.loads(output.read_text(encoding='utf-8'))['routes'][0]
     assert len(route['history']) == 2 and route['offers'][0]['discountPercent'] is None
     db.close()
-

@@ -88,7 +88,8 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         db.save_snapshots(snapshots)
         if not dry_run and telegram is None:
             remaining = max(1,int(540-(time.monotonic()-started)))
-            telegram = TelegramClient(secrets['TELEGRAM_BOT_TOKEN'], secrets['TELEGRAM_CHAT_ID'], max_seconds=remaining)
+            telegram = TelegramClient(secrets['TELEGRAM_BOT_TOKEN'], secrets['TELEGRAM_CHAT_ID'], max_seconds=remaining,
+                                      page_url=os.getenv('PAGES_URL'))
         failed = 0
         deferred = []
         sent_days = {today} if db.summary_sent(today) else set()

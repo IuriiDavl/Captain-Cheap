@@ -107,4 +107,3 @@ def format_digest(rows, day: date) -> str:
                 lines.append(o.booking_url)
     lines.append('Aviasales · за одного человека. Цена кешированная и может измениться.')
     return '\n'.join(lines)
-

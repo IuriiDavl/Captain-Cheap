@@ -27,4 +27,3 @@ def test_changed_departure():
     text = format_digest([row], NOW.date() + timedelta(days=2))
     assert 'Минимум ниже на 1 415 ₽, дата изменилась' in text
     assert '1 из 1' in text and '10 701 ₽' in text and 'рейс подешевел' not in text
-

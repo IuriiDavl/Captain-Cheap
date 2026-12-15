@@ -174,4 +174,3 @@ export function deals(routes){
   }
   return box
 }
-

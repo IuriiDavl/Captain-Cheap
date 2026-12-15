@@ -58,4 +58,3 @@ def earlier_option(row: RouteView, today: date, config: AppConfig) -> Offer | No
     return min(candidates, default=None, key=lambda o: (
         o.departure_date, o.price, o.stops if o.stops is not None else 999,
         o.return_stops if o.return_stops is not None else 999, o.key))
-

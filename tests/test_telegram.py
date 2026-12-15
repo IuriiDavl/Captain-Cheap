@@ -83,3 +83,15 @@ def test_link_labels_are_not_split_at_message_boundary():
         assert len(encoded)//2 <= 3500
         for entity in entities:
             assert encoded[entity['offset']*2:(entity['offset']+entity['length'])*2].decode('utf-16-le') == 'Проверить цену'
+
+
+def test_optional_pages_button():
+    from src.telegram import TelegramClient
+    session = Session(*[response(payload={'ok': True}) for _ in range(3)])
+    tg = TelegramClient('token', 'chat', session=session, interval=0)
+    assert tg.send_text('Hello').success
+    url = 'https://example.github.io/Captain-Cheap/'
+    assert tg.send_text('a'*3800, page_url=url).success
+    messages = [call[2]['json'] for call in session.calls]
+    assert all('reply_markup' not in m for m in messages[:-1])
+    assert messages[-1]['reply_markup']['inline_keyboard'] == [[{'text': 'Все направления', 'url': url}]]

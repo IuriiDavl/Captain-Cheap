@@ -71,4 +71,3 @@ def test_earlier_departure():
     assert not decide(view, [], state, CFG)
     view.offers.append(flight('week', 22050, 2, 5))
     assert decide(view, [], state, CFG)[0].signal.offer.key == 'week'
-

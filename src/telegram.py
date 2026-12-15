@@ -135,22 +135,27 @@ def linked_parts(text: str, limit: int = 3500) -> list[tuple[str, list[dict]]]:
 
 
 class TelegramClient:
-    def __init__(self, token: str, chat_id: str, *, session=None, **http_options):
+    def __init__(self, token: str, chat_id: str, *, session=None, page_url=None, **http_options):
         if not token or not chat_id:
             raise ValueError('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required')
         self._url = f'https://api.telegram.org/bot{token}/sendMessage'
         self._chat_id = chat_id
+        self.page_url = page_url
         http_options.setdefault('interval', 1.05)
         http_options.setdefault('max_seconds', 120)
         self.http = SafeHTTP(session if session is not None else requests.Session(), **http_options)
 
-    def send_text(self, text: str) -> DeliveryResult:
+    def send_text(self, text: str, *, page_url: str | None = None) -> DeliveryResult:
         if not text:
             return DeliveryResult(False, 'empty_message')
-        for part, entities in linked_parts(text):
-            response = self.http.request('POST', self._url, json={
-                'chat_id': self._chat_id, 'text': part, 'entities': entities,
-                'link_preview_options': {'is_disabled': True}})
+        parts = linked_parts(text)
+        url = page_url or self.page_url
+        for index, (part, entities) in enumerate(parts):
+            payload = {'chat_id': self._chat_id, 'text': part, 'entities': entities,
+                       'link_preview_options': {'is_disabled': True}}
+            if url and re.fullmatch(r'https://[\w.-]+(?:/[^\s]*)?', url) and index == len(parts)-1:
+                payload['reply_markup'] = {'inline_keyboard': [[{'text': 'Все направления', 'url': url}]]}
+            response = self.http.request('POST', self._url, json=payload)
             if response.error:
                 return DeliveryResult(False, response.error)
             if response.payload.get('ok') is not True:
