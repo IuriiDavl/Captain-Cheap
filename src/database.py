@@ -66,6 +66,8 @@ class Database:
             CREATE TABLE IF NOT EXISTS query_runs (
                 id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES run_logs(run_id),
                 query_json TEXT NOT NULL, status TEXT NOT NULL, requests_count INTEGER NOT NULL, errors TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS alert_state (
+                mode TEXT, rule_id TEXT, payload TEXT NOT NULL, PRIMARY KEY(mode,rule_id));
             CREATE TABLE IF NOT EXISTS daily_snapshots (
                 rule_id TEXT NOT NULL, local_day TEXT NOT NULL, status TEXT NOT NULL, payload TEXT,
                 PRIMARY KEY(rule_id,local_day));
@@ -78,6 +80,16 @@ class Database:
             CREATE INDEX IF NOT EXISTS query_run_id ON query_runs(run_id);
             PRAGMA user_version=2;
         ''')
+
+    def alert_state(self, mode, rule_id):
+        row = self.connection.execute('SELECT payload FROM alert_state WHERE mode=? AND rule_id=?',
+                                      (mode, rule_id)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def save_alert_state(self, mode, rule_id, state):
+        with self.connection:
+            self.connection.execute('INSERT OR REPLACE INTO alert_state VALUES(?,?,?)',
+                                    (mode, rule_id, json.dumps(state)))
 
     def start_run(self, run_id: str, now: datetime) -> None:
         with self.connection:

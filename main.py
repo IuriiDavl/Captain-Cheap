@@ -13,6 +13,7 @@ import requests
 from dotenv import dotenv_values
 
 from src.aviasales import AviasalesClient
+from src.alerts import dispatch
 from src.board import build_board
 from src.collector import build_queries, collect
 from src.config import load_config, load_watchlist, local_today
@@ -76,6 +77,7 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
                 signals.append(signal)
         previous = [s for rule in watchlist.rules if (s := db.previous_snapshots(rule.rule_id, today)) is not None]
         rows = build_board(result, watchlist.rules, previous, clock())
+        all_signals = signals
         signals = select_signals(signals)
         candidates = sum(should_notify(s, db.last_sent_price(s.offer.key), config.repeat_price_drop_percent) for s in signals)
         print(f'Notification candidates: {candidates}', flush=True)
@@ -90,12 +92,20 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         sent_days = {today} if db.summary_sent(today) else set()
         source_available = not result.results or any(q.status != 'error' for q in result.results)
         delivery_now = clock()
+        digest = ''
         if (not dry_run and config.daily_summary and source_available
                 and local_today(delivery_now,config.timezone) == today
                 and summary_due(delivery_now,config.timezone,config.daily_summary_hour,sent_days)):
-            failed += not deliver_summary(format_digest(rows, today), db, telegram, delivery_now).success
-        sent, alert_failures = deliver_signals(signals, db, telegram, now, config.repeat_price_drop_percent,
-                                             dry_run, clock=clock, deferred=deferred, rows=rows)
+            digest = format_digest(rows, today)
+        if not dry_run and config.notification_mode == 'smart':
+            sent, alert_failures = dispatch(rows, all_signals, db, telegram, config, clock, False, digest)
+        else:
+            if digest:
+                failed += not deliver_summary(digest, db, telegram, delivery_now).success
+            sent, alert_failures = deliver_signals(signals, db, telegram, now, config.repeat_price_drop_percent,
+                                                  dry_run, clock=clock, deferred=deferred, rows=rows)
+            if not dry_run and config.notification_mode == 'shadow':
+                dispatch(rows, all_signals, db, telegram, config, clock, True, digest)
         failed += alert_failures
         bad = sum(q.status != 'ok' for q in result.results)
         all_failed = bool(result.results) and all(q.status == 'error' for q in result.results)

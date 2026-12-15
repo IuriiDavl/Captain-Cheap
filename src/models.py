@@ -27,6 +27,7 @@ class AppConfig:
     min_history_observations: int = 10
     min_history_days: int = 7
     repeat_price_drop_percent: Decimal = Decimal('5')
+    notification_mode: str = 'legacy'
     daily_summary: bool = True
     daily_summary_hour: int = 9
     database_path: Path = Path('data/flights.db')

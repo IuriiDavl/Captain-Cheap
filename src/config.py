@@ -61,6 +61,9 @@ def load_config(path: Path) -> AppConfig:
     if not all(isinstance(flag, bool) for flag in flags):
         raise ValueError('enabled and daily_summary must be boolean')
     discount = money(str(hot.get('discount_percent', 30)))
+    mode = notifications.get('mode', 'legacy')
+    if mode not in ('legacy', 'shadow', 'smart'):
+        raise ValueError('Invalid notifications.mode')
     repeat = money(str(notifications.get('repeat_price_drop_percent', 5)))
     if discount > 100 or repeat > 100:
         raise ValueError('Percentage cannot exceed 100')
@@ -74,7 +77,7 @@ def load_config(path: Path) -> AppConfig:
         discount_percent=discount, history_window_days=history_window,
         min_history_observations=integer(hot.get('min_history_observations', 10), 'min_history_observations', 1, 180),
         min_history_days=integer(hot.get('min_history_days', 7), 'min_history_days', 1, 180),
-        repeat_price_drop_percent=repeat, daily_summary=flags[1],
+        notification_mode=mode, repeat_price_drop_percent=repeat, daily_summary=flags[1],
         daily_summary_hour=integer(notifications.get('daily_summary_hour', 9), 'daily_summary_hour', 0, 23),
         database_path=Path(db_path), history_days=history_days,
     )
