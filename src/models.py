@@ -52,6 +52,8 @@ class WatchRule:
     days_ahead: int
     trip_type: TripType
     max_stops: int | None
+    region: str = "other"
+    priority: str = "other"
 
     @property
     def rule_id(self) -> str:

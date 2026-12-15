@@ -34,7 +34,7 @@ def load_secrets() -> dict[str, str]:
 
 def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.yaml',
              watchlist_path: Path = ROOT/'watchlist.csv', database_path: Path | None = None,
-             client=None, telegram=None, max_requests: int = 400, max_seconds: int = 420,
+             client=None, telegram=None, max_requests: int = 750, max_seconds: int = 420,
              clock=None, site_output: Path | None = None, require_canonical_database: bool = False) -> int:
     db = None
     run_id = uuid.uuid4().hex
@@ -157,7 +157,7 @@ def main(argv=None) -> int:
     parser.add_argument('--watchlist', type=Path, default=ROOT/'watchlist.csv')
     parser.add_argument('--site-output', type=Path, help='Write a public Pages snapshot to this JSON file')
     parser.add_argument('--database', type=Path)
-    parser.add_argument('--max-requests', type=int, default=400)
+    parser.add_argument('--max-requests', type=int, default=750)
     parser.add_argument('--max-seconds', type=int, default=420)
     parser.add_argument('--require-canonical-database', action='store_true', help='Require data/flights.db before any workflow side effects')
     args = parser.parse_args(argv)

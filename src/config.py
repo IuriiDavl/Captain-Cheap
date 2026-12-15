@@ -93,7 +93,7 @@ def load_watchlist(path: Path, config: AppConfig | None = None,
     errors = []
     with path.open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != HEADER:
+        if reader.fieldnames not in (HEADER, HEADER + ['region', 'priority']):
             raise ValueError('watchlist.csv header must match documented fields')
         for line, raw in enumerate(reader, 2):
             try:
@@ -114,9 +114,16 @@ def load_watchlist(path: Path, config: AppConfig | None = None,
                     raise ValueError('unsupported trip_type')
                 days = integer(row['days_ahead'], 'days_ahead', 1, max_horizon_days)
                 stops = integer(row['max_stops'], 'max_stops', 0, 99) if row['max_stops'] else None
+                region = row.get('region', 'other')
+                priority = row.get('priority', 'other')
+                if region not in ('ru', 'near', 'resort', 'asia', 'other'):
+                    raise ValueError('invalid region')
+                if priority not in ('main', 'tourist', 'rare', 'other'):
+                    raise ValueError('invalid priority')
                 price = money(row['max_price']) if row['max_price'] else None
                 for origin in (('OVB', 'BAX') if row['origin'] == 'ALL' else (row['origin'],)):
-                    rule = WatchRule(origin, row['destination'], row['name'], price, days, row['trip_type'], stops)
+                    rule = WatchRule(origin, row['destination'], row['name'], price, days, row['trip_type'], stops,
+                                     region, priority)
                     rules[rule.rule_id] = rule
             except ValueError as exc:
                 errors.append(f'CSV row {line}: {exc}')

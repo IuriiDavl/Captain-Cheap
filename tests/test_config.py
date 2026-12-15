@@ -84,3 +84,15 @@ def test_yaml_defaults_and_fixed_watchlist(tracker_files):
     assert c.repeat_price_drop_percent == Decimal('5')
     assert c.timezone == 'Asia/Novosibirsk'
     assert len(load_watchlist(tracker_files['watchlist_path']).rules) == 2
+
+
+def test_categories_preserve_history(tmp_path):
+    _, load_watchlist, _ = load_module()
+    p = tmp_path / 'watch.csv'
+    row = '1,ALL,BKK,Bangkok,25000,180,one_way,1'
+    p.write_text(HEADER + row, encoding='utf-8')
+    old = load_watchlist(p).rules
+    p.write_text(HEADER.strip() + ',region,priority\n' + row + ',asia,main', encoding='utf-8')
+    new = load_watchlist(p).rules
+    assert [(r.region, r.priority) for r in new] == [('asia', 'main')] * 2
+    assert [r.rule_id for r in old] == [r.rule_id for r in new]

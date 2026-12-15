@@ -44,7 +44,8 @@ def export_board(rows: list[RouteView], generated_at: datetime, output: Path, *,
         history = db.history(rule.rule_id, today, 90) if db else []
         prev = row.previous
         routes.append(dict(id=rule.rule_id, origin=rule.origin, destination=rule.destination,
-                           name=rule.name, tripType=rule.trip_type, status=row.status,
+                           name=rule.name, region=rule.region, priority=rule.priority,
+                           tripType=rule.trip_type, status=row.status,
                            budgetKop=int(rule.max_price * 100) if rule.max_price else None,
                            history=[price_point(s.day, s.offer) for s in history],
                            offers=offers, previous=price_point(prev.day, prev.offer) if prev and prev.offer else None))

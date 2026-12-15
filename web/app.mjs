@@ -1,11 +1,26 @@
 import {el, rub, dates, city, flight, detailView, deals} from './details.mjs'
 
-export function filterRoutes(routes, {origin, withinBudget, directOnly}) {
-  return routes.filter(r => !origin || r.origin === origin).map(r => ({
+const labels={
+  region:{ru:'Россия',near:'Ближнее зарубежье',resort:'Курорты',asia:'Азия',other:'Другие'},
+  priority:{main:'Массовые',tourist:'Туристические',rare:'Редкие',other:'Без приоритета'}
+}
+const category=(r,key)=>Object.hasOwn(labels[key],r[key]) ? r[key] : 'other'
+
+export function filterRoutes(routes, {origin, withinBudget, directOnly, region=[], priority=[], sort}) {
+  return routes.filter(r => !origin || r.origin === origin)
+    .filter(r => (!region.length || region.includes(category(r,'region'))) &&
+                 (!priority.length || priority.includes(category(r,'priority'))))
+    .map(r => ({
     ...r, offers:r.offers.filter(o =>
       (!directOnly || (o.stops === 0 && (r.tripType === 'one_way' || o.returnStops === 0))) &&
       (!withinBudget || (r.status === 'ok' && r.budgetKop != null && o.priceKop <= r.budgetKop)))
   })).filter(r => r.offers.length || (!directOnly && !withinBudget))
+    .sort((a,b)=>{
+      if(!sort) return 0
+      const order=Object.keys(labels[sort])
+      return order.indexOf(category(a,sort))-order.indexOf(category(b,sort)) ||
+        a.name.localeCompare(b.name,'ru')
+    })
 }
 
 export const isStale = (stamp, now=Date.now()) => now-Date.parse(stamp) >= 3*3600000
@@ -45,16 +60,40 @@ function start() {
   $('#budget').checked=params.has('budget')
   $('#direct').checked=params.has('direct')
   const reset=el('button','Сбросить фильтры')
-  reset.onclick=()=>{origin=''; $('#budget').checked=$('#direct').checked=false; update()}
+  const sort=$('#sort')
+  if(params.get('sort')==='priority') sort.value='priority'
+  const controls=[]
+  for(const [key,options] of Object.entries(labels)){
+    const row=el('div','','choices')
+    row.setAttribute('role','group')
+    const title=key==='region'?'Направления':'Приоритет'
+    row.setAttribute('aria-label',title)
+    row.append(el('strong',title))
+    for(const [value,name] of Object.entries(options)){
+      const label=el('label'), box=el('input')
+      box.type='checkbox'
+      box.name=key
+      box.value=value
+      box.checked=params.getAll(key).includes(value)
+      controls.push(box)
+      label.append(box,name)
+      row.append(label)
+    }
+    $('#categories').append(row)
+  }
+  reset.onclick=()=>form.reset()
+  form.onreset=()=>{origin=''; queueMicrotask(update)}
   function update() {
     const query=new URLSearchParams()
+    for(const box of controls) if(box.checked) query.append(box.name,box.value)
+    if(sort.value==='priority') query.set('sort',sort.value)
     if(origin) query.set('from',origin)
     if($('#budget').checked) query.set('budget','1')
     if($('#direct').checked) query.set('direct','1')
     history.replaceState(null,'',location.pathname+'?'+query+location.hash)
     render()
   }
-  for(const button of form.querySelectorAll('button')){
+  for(const button of form.querySelectorAll('nav button')){
     button.type='button'
     button.onclick=()=>{origin=button.value; update()}
   }
@@ -73,10 +112,17 @@ function start() {
     $('#stamp').textContent='Сбор '+time.format(new Date(data.generatedAt))+' · НСК'
     main.replaceChildren()
     const directOnly=$('#direct').checked
-    const routes=filterRoutes(data.routes,{origin,withinBudget:$('#budget').checked,directOnly})
+    for(const box of controls){
+      box.parentElement.hidden=!data.routes.some(r=>category(r,box.name)===box.value)
+      if(box.parentElement.hidden) box.checked=false
+    }
+    const selected=new FormData(form)
+    const keyName=sort.value
+    const routes=filterRoutes(data.routes,{origin,sort:keyName,
+      region:selected.getAll('region'), priority:selected.getAll('priority'),withinBudget:$('#budget').checked,directOnly})
     const detail=location.hash.startsWith('#route/')
     form.hidden=detail
-    for(const b of form.querySelectorAll('button')) b.setAttribute('aria-pressed',String(origin===b.value))
+    for(const b of form.querySelectorAll('nav button')) b.setAttribute('aria-pressed',String(origin===b.value))
     if(detail){
       const back=el('a','← Все направления','wide back')
       back.href='#'
@@ -87,11 +133,18 @@ function start() {
       return
     }
     if(routes.length) main.append(deals(routes))
+    $('#count').textContent='Направлений: '+new Set(routes.map(r=>r.destination)).size
+    let current
     const groups=new Map()
     for(const r of routes){
-      const key=[r.destination,r.tripType,r.budgetKop].join('/')
+      const group=category(r,keyName)
+      if(group!==current){
+        current=group
+        main.append(el('h2',labels[keyName][group],'wide group-title'))
+      }
+      const key=[group,r.destination,r.tripType,r.budgetKop].join('/')
       if(!groups.has(key)){
-        const article=el('article'), head=el('div','','line'), title=el('h2',r.name)
+        const article=el('article'), head=el('div','','line'), title=el('h3',r.name)
         title.append(el('small',r.tripType==='round_trip'?'Туда и обратно':'В одну сторону'))
         head.append(title,el('small',r.budgetKop?'до '+rub(r.budgetKop):'Без лимита'))
         article.append(head)
