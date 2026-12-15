@@ -65,7 +65,8 @@ def load_config(path: Path) -> AppConfig:
     if mode not in ('legacy', 'shadow', 'smart'):
         raise ValueError('Invalid notifications.mode')
     repeat = money(str(notifications.get('repeat_price_drop_percent', 5)))
-    if discount > 100 or repeat > 100:
+    earlier = money(str(notifications.get('earlier_percent', 5)))
+    if earlier > 100 or discount > 100 or repeat > 100:
         raise ValueError('Percentage cannot exceed 100')
     history_window = integer(hot.get('history_window_days', 90), 'history_window_days', 1, 180)
     history_days = integer(database.get('history_days', 180), 'history_days', history_window, 180)
@@ -77,6 +78,9 @@ def load_config(path: Path) -> AppConfig:
         discount_percent=discount, history_window_days=history_window,
         min_history_observations=integer(hot.get('min_history_observations', 10), 'min_history_observations', 1, 180),
         min_history_days=integer(hot.get('min_history_days', 7), 'min_history_days', 1, 180),
+        earlier_percent=earlier,
+        earlier_days=integer(notifications.get('earlier_days', 7), 'earlier_days', 1, 180),
+        preparation_days=integer(notifications.get('preparation_days', 3), 'preparation_days', 0, 180),
         notification_mode=mode, repeat_price_drop_percent=repeat, daily_summary=flags[1],
         daily_summary_hour=integer(notifications.get('daily_summary_hour', 9), 'daily_summary_hour', 0, 23),
         database_path=Path(db_path), history_days=history_days,

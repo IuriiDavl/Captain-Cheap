@@ -48,3 +48,27 @@ def test_independent_reasons():
     assert not decide(view, [sig], state, CFG)
     view.offers[:] = [offer(stops=0)]
     assert decide(view, [], state, CFG)[0].signal.reasons == {'target', 'direct'}
+
+
+def test_earlier_departure():
+    from src.board import earlier_option
+    from src.alerts import AlertState, decide, acknowledge
+    from datetime import date
+    from dataclasses import replace
+    def flight(key, price, month, day):
+        return offer(key=key, price=Decimal(price), departure_date=date(2027, month, day))
+    base = flight('base', 21000, 3, 12)
+    early = flight('early', 22050, 2, 12)
+    view = RouteView(RULE, 'ok', [base, flight('near', 21005, 3, 6), early, flight('high', 22051, 1, 1)])
+    assert earlier_option(view, NOW.date(), CFG) == early
+    assert earlier_option(replace(view, rule=replace(RULE, max_price=21500)), NOW.date(), CFG) is None
+    state = AlertState(within=True, baseline='21000')
+    event, = decide(view, [], state, CFG)
+    assert event.signal.reasons == {'earlier'}
+    acknowledge(state, event)
+    assert not decide(view, [], state, CFG)
+    view.offers.append(flight('next', 22050, 2, 11))
+    assert not decide(view, [], state, CFG)
+    view.offers.append(flight('week', 22050, 2, 5))
+    assert decide(view, [], state, CFG)[0].signal.offer.key == 'week'
+

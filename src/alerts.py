@@ -3,7 +3,7 @@ from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from datetime import date
 
-from src.board import RouteView
+from src.board import RouteView, earlier_option
 from src.config import local_today
 from src.models import AppConfig, Signal, Offer
 from src.telegram import format_alert, is_sendable, linked_parts
@@ -16,6 +16,8 @@ class AlertState:
     within: bool | None = None
     direct: bool | None = None
     baseline: str | None = None
+    earlier_date: str | None = None
+    earlier_price: str | None = None
     seen: dict = field(default_factory=dict)
 
 
@@ -61,6 +63,13 @@ def decide(row: RouteView, signals: list[Signal], state: AlertState, config: App
     else:
         state.direct = False
 
+    early = earlier_option(row, today, config)
+    if early:
+        last = date.fromisoformat(state.earlier_date) if state.earlier_date else None
+        if (not last or last < today or (last - early.departure_date).days >= config.earlier_days
+                or (last == early.departure_date and cheaper(early, state.earlier_price))):
+            add(early, 'earlier')
+
     for reason in sorted(HOT):
         candidate = next((o for o in row.offers if o.key in info and reason in info[o.key].reasons), None)
         if candidate:
@@ -76,6 +85,9 @@ def acknowledge(state: AlertState, event: AlertEvent):
     if reasons & {'initial', 'target', 'drop'}:
         state.within = event.row.budget() == 'within'
         state.baseline = str(o.price)
+    if 'earlier' in reasons:
+        state.earlier_date = o.departure_date.isoformat()
+        state.earlier_price = str(o.price)
     if 'direct' in reasons:
         state.direct = True
     for reason in reasons & HOT:

@@ -27,6 +27,9 @@ class AppConfig:
     min_history_observations: int = 10
     min_history_days: int = 7
     repeat_price_drop_percent: Decimal = Decimal('5')
+    earlier_percent: Decimal = Decimal('5')
+    earlier_days: int = 7
+    preparation_days: int = 3
     notification_mode: str = 'legacy'
     daily_summary: bool = True
     daily_summary_hour: int = 9

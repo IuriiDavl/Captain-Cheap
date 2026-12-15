@@ -13,7 +13,7 @@ from src.models import DeliveryResult, Signal, stable_key
 MONTHS = ('', 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
 NAMES = {'OVB': 'Новосибирск', 'BAX': 'Барнаул', 'BKK': 'Бангкок', 'HKT': 'Пхукет',
          'DPS': 'Бали', 'IST': 'Стамбул', 'MOW': 'Москва'}
-REASONS = {'initial': 'Первый обзор', 'direct': 'Прямой рейс в бюджете',
+REASONS = {'earlier': 'Можно улететь раньше', 'initial': 'Первый обзор', 'direct': 'Прямой рейс в бюджете',
            'drop': 'Снижение цены', 'special': 'Спецпредложение источника', 'discount': 'Сильная скидка',
            'historical_low': 'Исторический минимум', 'target': 'Целевая цена'}
 
@@ -45,7 +45,14 @@ def itinerary(o):
 
 
 def format_alert(row, signal: Signal, timezone: str) -> str:
-    return format_offer(signal, timezone, row.rule)
+    text = format_offer(signal, timezone, row.rule)
+    if 'earlier' in signal.reasons:
+        best, early = row.offers[0], signal.offer
+        text += (f'\nРаньше на {(best.departure_date-early.departure_date).days} дн. · '
+                 f'доплата {rub(early.price-best.price)}\nМинимум {rub(best.price)} · {itinerary(best)}')
+        if best.booking_url:
+            text += '\n' + best.booking_url
+    return text
 
 
 def format_offer(signal: Signal, timezone: str, rule=None) -> str:

@@ -10,6 +10,9 @@ hot_deals:
   min_history_days: 7
 notifications:
   mode: shadow
+  earlier_percent: 5
+  earlier_days: 7
+  preparation_days: 3
   repeat_price_drop_percent: 5
   daily_summary: true
   daily_summary_hour: 9
