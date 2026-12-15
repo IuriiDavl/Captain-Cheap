@@ -18,6 +18,7 @@ from src.board import build_board
 from src.collector import build_queries, collect
 from src.config import load_config, load_watchlist, local_today
 from src.database import Database
+from src.export import export_board
 from src.detector import comparison_key, detect, select_signals
 from src.summary import build_snapshots, format_digest, deliver_summary, summary_due
 from src.telegram import TelegramClient, deliver_signals, is_sendable, should_notify
@@ -34,7 +35,7 @@ def load_secrets() -> dict[str, str]:
 def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.yaml',
              watchlist_path: Path = ROOT/'watchlist.csv', database_path: Path | None = None,
              client=None, telegram=None, max_requests: int = 400, max_seconds: int = 420,
-             clock=None, require_canonical_database: bool = False) -> int:
+             clock=None, site_output: Path | None = None, require_canonical_database: bool = False) -> int:
     db = None
     run_id = uuid.uuid4().hex
     started = time.monotonic()
@@ -76,7 +77,8 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
             if signal:
                 signals.append(signal)
         previous = [s for rule in watchlist.rules if (s := db.previous_snapshots(rule.rule_id, today)) is not None]
-        rows = build_board(result, watchlist.rules, previous, clock())
+        collected_at = clock()
+        rows = build_board(result, watchlist.rules, previous, collected_at)
         all_signals = signals
         signals = select_signals(signals)
         candidates = sum(should_notify(s, db.last_sent_price(s.offer.key), config.repeat_price_drop_percent) for s in signals)
@@ -120,6 +122,12 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         db.prune(now)
         db.finish_run(run_id, status, datetime.now(timezone.utc), watchlist.errors
                       + (['telegram_delivery_failed'] if failed else []) + (['telegram_deferred'] if deferred else []))
+        if site_output and not all_failed and not watchlist.errors:
+            try:
+                export_board(rows, collected_at, site_output, config=config, signals=all_signals, db=db)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                print(f'::error::Site export failed: {type(exc).__name__}', flush=True)
+                return 1
         print(f'{status}: offers={len(result.offers)}, requests={sum(q.requests_count for q in result.results)}, failed/partial searches={bad}', flush=True)
         print(f'Telegram delivered={sent}, failed={failed}, deferred={len(deferred)}; SQLite closed on exit', flush=True)
         return 1 if source_failed or failed or deferred or watchlist.errors else 0
@@ -142,6 +150,7 @@ def main(argv=None) -> int:
     parser.add_argument('--dry-run', action='store_true', help='Collect and analyze without sending or acknowledging notifications')
     parser.add_argument('--config', type=Path, default=ROOT/'config.yaml')
     parser.add_argument('--watchlist', type=Path, default=ROOT/'watchlist.csv')
+    parser.add_argument('--site-output', type=Path, help='Write a public Pages snapshot to this JSON file')
     parser.add_argument('--database', type=Path)
     parser.add_argument('--max-requests', type=int, default=400)
     parser.add_argument('--max-seconds', type=int, default=420)
@@ -152,7 +161,7 @@ def main(argv=None) -> int:
     return run_once(datetime.now(timezone.utc), args.dry_run, config_path=args.config,
                     watchlist_path=args.watchlist, database_path=args.database,
                     max_requests=args.max_requests, max_seconds=args.max_seconds,
-                    require_canonical_database=args.require_canonical_database)
+                    site_output=args.site_output, require_canonical_database=args.require_canonical_database)
 
 
 if __name__ == '__main__':
