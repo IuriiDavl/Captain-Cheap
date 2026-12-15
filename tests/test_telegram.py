@@ -95,3 +95,19 @@ def test_optional_pages_button():
     messages = [call[2]['json'] for call in session.calls]
     assert all('reply_markup' not in m for m in messages[:-1])
     assert messages[-1]['reply_markup']['inline_keyboard'] == [[{'text': 'Все направления', 'url': url}]]
+
+
+def test_recipient_list_sends_only_to_unique_configured_ids():
+    from src.telegram import TelegramClient
+    session = Session(*[response(payload={'ok': True}) for _ in range(2)])
+    tg = TelegramClient('token', '123,777621638,123', session=session, interval=0)
+    assert tg.send_text('Hello').success
+    assert [call[2]['json']['chat_id'] for call in session.calls] == ['123', '777621638']
+
+
+def test_recipient_failure_does_not_stop_other_recipients():
+    from src.telegram import TelegramClient
+    session = Session(response(payload={'ok': False}), response(payload={'ok': True}))
+    tg = TelegramClient('token', '123,777621638', session=session, interval=0)
+    assert not tg.send_text('Hello').success
+    assert len(session.calls) == 2

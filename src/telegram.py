@@ -139,7 +139,9 @@ class TelegramClient:
         if not token or not chat_id:
             raise ValueError('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required')
         self._url = f'https://api.telegram.org/bot{token}/sendMessage'
-        self._chat_id = chat_id
+        self._chat_ids = tuple(dict.fromkeys(value.strip() for value in chat_id.split(',') if value.strip()))
+        if not self._chat_ids:
+            raise ValueError('Telegram recipient list is empty')
         self.page_url = page_url
         http_options.setdefault('interval', 1.05)
         http_options.setdefault('max_seconds', 120)
@@ -148,10 +150,18 @@ class TelegramClient:
     def send_text(self, text: str, *, page_url: str | None = None) -> DeliveryResult:
         if not text:
             return DeliveryResult(False, 'empty_message')
+        failures = []
+        for chat_id in self._chat_ids:
+            result = self._send_to(chat_id, text, page_url=page_url)
+            if not result.success:
+                failures.append(result.error or 'telegram_api_error')
+        return DeliveryResult(False, failures[0]) if failures else DeliveryResult(True)
+
+    def _send_to(self, chat_id: str, text: str, *, page_url: str | None = None) -> DeliveryResult:
         parts = linked_parts(text)
         url = page_url or self.page_url
         for index, (part, entities) in enumerate(parts):
-            payload = {'chat_id': self._chat_id, 'text': part, 'entities': entities,
+            payload = {'chat_id': chat_id, 'text': part, 'entities': entities,
                        'link_preview_options': {'is_disabled': True}}
             if url and re.fullmatch(r'https://[\w.-]+(?:/[^\s]*)?', url) and index == len(parts)-1:
                 payload['reply_markup'] = {'inline_keyboard': [[{'text': 'Все направления', 'url': url}]]}
