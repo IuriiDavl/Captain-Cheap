@@ -5,8 +5,9 @@ from datetime import date
 
 from src.board import RouteView, earlier_option
 from src.config import local_today
-from src.models import AppConfig, Signal, Offer
-from src.telegram import format_alert, is_sendable, linked_parts
+from src.models import AppConfig, Signal
+from src.summary import format_digest
+from src.telegram import REASONS, format_alert, is_sendable, linked_parts
 
 HOT = {'special', 'discount', 'historical_low'}
 
@@ -16,6 +17,7 @@ class AlertState:
     within: bool | None = None
     direct: bool | None = None
     baseline: str | None = None
+    baseline_dates: list | None = None
     earlier_date: str | None = None
     earlier_price: str | None = None
     seen: dict = field(default_factory=dict)
@@ -54,6 +56,8 @@ def decide(row: RouteView, signals: list[Signal], state: AlertState, config: App
         add(best, 'target')
     elif within and state.baseline and cheaper(best, state.baseline):
         add(best, 'drop')
+        if state.baseline_dates and state.baseline_dates != [str(best.departure_date), str(best.return_date)]:
+            add(best, 'dates')
     elif not within:
         state.within = False
 
@@ -85,6 +89,7 @@ def acknowledge(state: AlertState, event: AlertEvent):
     if reasons & {'initial', 'target', 'drop'}:
         state.within = event.row.budget() == 'within'
         state.baseline = str(o.price)
+        state.baseline_dates = [str(o.departure_date), str(o.return_date)]
     if 'earlier' in reasons:
         state.earlier_date = o.departure_date.isoformat()
         state.earlier_price = str(o.price)
@@ -97,44 +102,75 @@ def acknowledge(state: AlertState, event: AlertEvent):
 def dispatch(rows, signals, db, client, config, clock, shadow, digest=''):
     mode = 'shadow' if shadow else 'smart'
     states = {}
-    groups = {}
+    events = []
+    now = clock()
+    current = []
     for row in rows:
+        offers = [o for o in row.offers if is_sendable(o, now)]
+        if not offers and row.status == 'ok':
+            row = replace(row, status='empty')
+        row = replace(row, offers=offers)
+        current.append(row)
         key = row.rule.rule_id
         state = states[key] = AlertState(**db.alert_state(mode, key))
-        for event in decide(row, signals, state, config):
-            groups.setdefault(event.signal.offer.key, []).append(event)
+        events.extend(decide(row, signals, state, config))
         db.save_alert_state(mode, key, asdict(state))
 
+    # A summary can carry reasons for its own minimum. Other dates need their own links.
+    annotations = {}
+    covered, extra = [], []
+    for event in events:
+        if digest and event.signal.offer == event.row.offers[0]:
+            annotations[event.row.rule.rule_id] = ' · '.join(REASONS[r] for r in sorted(event.signal.reasons))
+            covered.append(event)
+        else:
+            extra.append(event)
+    day = local_today(now, config.timezone)
+    text = format_digest(current, day, annotations) if digest else ''
     batches = []
-    text, pending = digest, []
-    for group in groups.values():
-        event = group[0]
-        reasons = set.union(*(e.signal.reasons for e in group))
-        card = format_alert(event.row, replace(event.signal, reasons=reasons), config.timezone)
+    cards = []
+    for event in extra:
+        card = format_alert(event.row, event.signal, config.timezone)
         if text and len(linked_parts(text + '\n\n' + card)) > 1:
-            batches.append((text, pending))
-            text, pending = '', []
-        text = (text + '\n\n' + card).strip()
-        pending.extend(group)
+            batches.append(cards)
+            text, cards = '', []
+        text += '\n\n' + card
+        cards.append((event, card))
     if text:
-        batches.append((text, pending))
+        batches.append(cards)
 
     sent = failed = 0
-    for index, (text, pending) in enumerate(batches):
+    for index, cards in enumerate(batches):
         now = clock()
-        if any(not is_sendable(e.signal.offer, now) for e in pending):
+        summary = bool(digest and index == 0)
+        pending = []
+        blocks = []
+        if summary:
+            # Remove newly expired fares without losing unrelated routes.
+            fresh = []
+            for row in current:
+                offers = [o for o in row.offers if is_sendable(o, now)]
+                status = 'empty' if not offers and row.status == 'ok' else row.status
+                fresh.append(replace(row, offers=offers, status=status))
+            pending = [e for e in covered if is_sendable(e.signal.offer, now)]
+            valid = {e.row.rule.rule_id: annotations[e.row.rule.rule_id] for e in pending}
+            blocks.append(format_digest(fresh, day, valid))
+        for event, card in cards:
+            if not is_sendable(event.signal.offer, now):
+                continue
+            if 'earlier' in event.signal.reasons and not is_sendable(event.row.offers[0], now):
+                continue
+            pending.append(event)
+            blocks.append(card)
+        if not blocks:
             continue
-        if shadow:
-            continue_delivery = True
-        else:
-            result = client.send_text(text)
-            if digest and index == 0:
-                db.record_delivery('summary:' + local_today(now, config.timezone).isoformat(),
-                                   None, {'summary'}, None, result, now)
-            continue_delivery = result.success
-        if not continue_delivery:
-            failed += 1
-            break
+        if not shadow:
+            result = client.send_text('\n\n'.join(blocks))
+            if summary:
+                db.record_delivery('summary:' + day.isoformat(), None, {'summary'}, None, result, now)
+            if not result.success:
+                failed += 1
+                break
         sent += 1
         for event in pending:
             key = event.row.rule.rule_id
@@ -143,5 +179,5 @@ def dispatch(rows, signals, db, client, config, clock, shadow, digest=''):
     if shadow:
         print(f'Shadow messages={sent}, decisions=' + str([
             (e.row.rule.origin, e.row.rule.destination, sorted(e.signal.reasons))
-            for group in groups.values() for e in group]), flush=True)
+            for e in events]), flush=True)
     return sent, failed

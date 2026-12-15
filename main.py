@@ -46,6 +46,10 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
             config = replace(config, database_path=database_path)
         if require_canonical_database and config.database_path.resolve() != (ROOT/'data/flights.db').resolve():
             raise ValueError('Workflow database must be data/flights.db')
+        if site_output is not None:
+            protected = (config_path, watchlist_path, config.database_path)
+            if site_output.suffix.lower() != '.json' or any(site_output.resolve() == p.resolve() for p in protected):
+                raise ValueError('Site output must be a separate JSON file')
         watchlist = load_watchlist(watchlist_path, config)
         for error in watchlist.errors:
             print(error, flush=True)
@@ -83,7 +87,7 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         signals = select_signals(signals)
         candidates = sum(should_notify(s, db.last_sent_price(s.offer.key), config.repeat_price_drop_percent) for s in signals)
         print(f'Notification candidates: {candidates}', flush=True)
-        visible_result = replace(result,offers=[o for o in result.offers if is_sendable(o,clock())])
+        visible_result = replace(result, offers=[o for o in result.offers if is_sendable(o, collected_at)])
         snapshots = build_snapshots(visible_result, watchlist.rules, today)
         db.save_snapshots(snapshots)
         if not dry_run and telegram is None:

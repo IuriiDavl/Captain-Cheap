@@ -13,7 +13,7 @@ def build_snapshots(result: CollectionResult, rules: list[WatchRule], day: date)
     snapshots = []
     for rule in rules:
         eligible = [by_key[key] for key in result.rule_offers.get(rule.rule_id, []) if key in by_key]
-        best = min(eligible, key=lambda o: o.price, default=None)
+        best = min(eligible, key=lambda o: (o.price, o.departure_date, o.return_date or o.departure_date, o.key), default=None)
         snapshots.append(DailySnapshot(rule.rule_id, day, result.rule_status.get(rule.rule_id,'error'), best))
     return snapshots
 
@@ -71,7 +71,7 @@ def deliver_summary(text: str, database, client, now: datetime) -> DeliveryResul
     return delivery
 
 
-def format_digest(rows, day: date) -> str:
+def format_digest(rows, day: date, annotations=None) -> str:
     from collections import Counter
     from src.telegram import NAMES, budget_line, itinerary
 
@@ -96,6 +96,8 @@ def format_digest(rows, day: date) -> str:
                     continue
             o = row.offers[0]
             lines.extend([f'{city} · {rub(o.price)}', itinerary(o), budget_line(o, row.rule)])
+            if annotations and row.rule.rule_id in annotations:
+                lines.append(annotations[row.rule.rule_id])
             if row.status == 'ok' and row.previous and row.previous.offer:
                 old = row.previous.offer
                 delta = o.price - old.price

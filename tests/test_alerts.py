@@ -71,3 +71,45 @@ def test_earlier_departure():
     assert not decide(view, [], state, CFG)
     view.offers.append(flight('week', 22050, 2, 5))
     assert decide(view, [], state, CFG)[0].signal.offer.key == 'week'
+
+
+def test_digest_and_expiration(tmp_path):
+    from dataclasses import replace
+    from src.alerts import dispatch
+    from src.summary import format_digest
+    messages = []
+    class Client:
+        def send_text(self, text):
+            messages.append(text)
+            return DeliveryResult(True)
+    db = Database(tmp_path/'db')
+    expired = row(22000)
+    expired.offers[0] = offer(key='expired', expires_at=NOW)
+    other = replace(row(21000), rule=replace(RULE, max_price=Decimal(23000)))
+    rows = [expired, other]
+    dispatch(rows, [], db, Client(), CFG, lambda: NOW, False, format_digest(rows, NOW.date()))
+    assert len(messages) == 1 and messages[0].count('21 000 ₽') == 1
+    assert '10 000 ₽' not in messages[0]
+    assert db.alert_state('smart', RULE.rule_id)['within'] is None
+    assert db.alert_state('smart', other.rule.rule_id)['within']
+    db.close()
+
+
+def test_overlapping_rules_and_changed_dates(tmp_path):
+    from dataclasses import replace
+    from datetime import timedelta
+    from src.alerts import dispatch
+    messages = []
+    class Client:
+        def send_text(self, text):
+            messages.append(text)
+            return DeliveryResult(True)
+    db = Database(tmp_path/'db')
+    for index, price in enumerate((21000,19000)):
+        view = row(price)
+        view.offers[0] = replace(view.offers[0], departure_date=NOW.date()+timedelta(days=10+index))
+        second = replace(view, rule=replace(RULE, max_price=Decimal(23000)))
+        dispatch([view,second], [], db, Client(), CFG, lambda: NOW, False)
+    assert '23 000 ₽' in messages[0] and '25 000 ₽' in messages[0]
+    assert 'дата изменилась' in messages[1]
+    db.close()
