@@ -29,19 +29,24 @@ def export_board(rows: list[RouteView], generated_at: datetime, output: Path, *,
     if rows and all(row.status == 'error' for row in rows):
         return
     today = local_today(generated_at, config.timezone)
+    discounts = {s.offer.key: float(s.discount_percent) for s in signals if 'discount' in s.reasons
+                 and s.discount_percent is not None and s.observation_days >= max(config.min_history_days,
+                                                                                 config.min_history_observations)}
     routes = []
     for row in rows:
         rule = row.rule
         early = earlier_option(row, today, config)
         offers = []
         for o in row.offers if row.status != 'error' else []:
-            offers.append(dict(price_point(today, o), stops=o.stops, returnStops=o.return_stops,
+            offers.append(dict(price_point(today, o), id=o.key, stops=o.stops, returnStops=o.return_stops,
                                observedAt=o.observed_at.isoformat(), bookingUrl=public_url(o.booking_url),
-                               earlier=o == early))
+                               earlier=o == early, discountPercent=discounts.get(o.key)))
+        history = db.history(rule.rule_id, today, 90) if db else []
         prev = row.previous
         routes.append(dict(id=rule.rule_id, origin=rule.origin, destination=rule.destination,
                            name=rule.name, tripType=rule.trip_type, status=row.status,
                            budgetKop=int(rule.max_price * 100) if rule.max_price else None,
+                           history=[price_point(s.day, s.offer) for s in history],
                            offers=offers, previous=price_point(prev.day, prev.offer) if prev and prev.offer else None))
     payload = dict(schemaVersion=1, generatedAt=generated_at.isoformat(), routes=routes)
     output.parent.mkdir(parents=True, exist_ok=True)

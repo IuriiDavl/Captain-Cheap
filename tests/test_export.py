@@ -20,3 +20,20 @@ def test_public_payload(tmp_path):
     bad = tmp_path/'failed.json'
     export_board([replace(view, status='error')], NOW, bad)
     assert not bad.exists()
+
+
+def test_sparse_history(tmp_path):
+    from src.models import DailySnapshot, Signal
+    from src.database import Database
+    from src.export import export_board
+    from datetime import timedelta
+    db = Database(tmp_path/'history.db')
+    view = row(18000)
+    o = view.offers[0]
+    db.save_snapshots([DailySnapshot(view.rule.rule_id, NOW.date()-timedelta(days=d), 'ok', o) for d in (0, 2)])
+    output = tmp_path/'data.json'
+    export_board([view], NOW, output, db=db, signals=[Signal(o, {'discount'}, discount_percent=35, observation_days=9)])
+    route = json.loads(output.read_text(encoding='utf-8'))['routes'][0]
+    assert len(route['history']) == 2 and route['offers'][0]['discountPercent'] is None
+    db.close()
+

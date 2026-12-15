@@ -1,4 +1,4 @@
-import {el, rub, dates, city, flight, detailView} from './details.mjs'
+import {el, rub, dates, city, flight, detailView, deals} from './details.mjs'
 
 export function filterRoutes(routes, {origin, withinBudget, directOnly}) {
   return routes.filter(r => !origin || r.origin === origin).map(r => ({
@@ -81,11 +81,12 @@ function start() {
       const back=el('a','← Все направления','wide back')
       back.href='#'
       main.append(back)
-      const route=routes.find(r=>r.id===location.hash.slice(7))
+      const route=routes.find(r=>r.id===location.hash.slice(7).split('/')[0])
       if(route?.offers.length) detailView(main,route,data.generatedAt)
       else main.append(el('p','Вариант недоступен. Проверьте фильтры и дату последнего сбора.'))
       return
     }
+    if(routes.length) main.append(deals(routes))
     const groups=new Map()
     for(const r of routes){
       const key=[r.destination,r.tripType,r.budgetKop].join('/')

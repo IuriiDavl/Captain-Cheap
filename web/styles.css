@@ -58,3 +58,25 @@ section>*+* {margin-top:12px}
   .route .line {gap:4px}
   .action {padding:9px 12px}
 }
+
+
+section nav button,section .line button {background:#eaf3ff;padding:9px 12px;font-size:14px}
+section>strong {display:block}
+.fare {padding-top:10px;border-top:1px dashed #c0d0e0}
+.deals {background:#dcecff;padding:12px 16px;border-radius:12px;color:#123961}
+.deals summary {cursor:pointer;font-weight:600}
+.deals a,.deals small {display:block;margin-top:8px}
+.plot {height:112px;background:repeating-linear-gradient(#eff6fc 0 1px,white 1px 28px);position:relative;margin:10px 0}
+.plot button {position:absolute;bottom:0;padding:0;border-radius:4px 4px 0 0;background:#2474c3}
+.plot button:hover,.plot button:focus {background:#007753}
+.calendar {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.calendar span,.calendar button {padding:8px 0;color:var(--muted);border-radius:8px}
+.calendar button {background:#e7f2ff;color:#113e88}
+.calendar button small {font-size:clamp(10px,2.4vw,14px)}
+.calendar button.lowest {background:#c9f5e4;color:#00583d}
+@media(max-width:480px){
+  .calendar {gap:2px}
+  .calendar button small {font-size:10px;overflow-wrap:normal}
+  .fare .action {width:100%;text-align:center}
+}
+

@@ -171,6 +171,13 @@ class Database:
                     WHERE excluded.status='ok' OR daily_snapshots.status<>'ok' ''',
                     (s.rule_id, s.day.isoformat(), s.status, encode_offer(s.offer) if s.offer else None))
 
+    def history(self, rule_id: str, day: date, days: int) -> list[DailySnapshot]:
+        start = day - timedelta(days=days - 1)
+        rows = self.connection.execute("""SELECT local_day,payload FROM daily_snapshots
+            WHERE rule_id=? AND local_day BETWEEN ? AND ? AND status='ok'
+            AND payload IS NOT NULL ORDER BY local_day""", (rule_id, start.isoformat(), day.isoformat()))
+        return [DailySnapshot(rule_id, date.fromisoformat(d), 'ok', decode_offer(p)) for d, p in rows]
+
     def previous_snapshots(self, rule_id: str, before: date) -> DailySnapshot | None:
         row = self.connection.execute('''SELECT local_day,status,payload FROM daily_snapshots
             WHERE rule_id=? AND local_day<? AND status='ok' ORDER BY local_day DESC LIMIT 1''',
