@@ -69,3 +69,42 @@ def deliver_summary(text: str, database, client, now: datetime) -> DeliveryResul
     delivery = client.send_text(text)
     database.record_delivery('summary:'+day.isoformat(), None, {'summary'}, None, delivery, now)
     return delivery
+
+
+def format_digest(rows, day: date) -> str:
+    from collections import Counter
+    from src.telegram import NAMES, budget_line, itinerary
+
+    counts = Counter(row.budget() for row in rows)
+    lines = [f'📋 Ежедневная сводка · {day_text(day)}',
+             f"В бюджете {counts['within']} из {len(rows)} · выше {counts['above']}",
+             f"Без лимита {counts['unset']} · без полных данных {counts['unknown']}"]
+    groups = {}
+    for row in rows:
+        groups.setdefault((row.rule.destination, row.rule.trip_type), []).append(row)
+    if not groups:
+        lines.append('Активных избранных направлений нет.')
+    for (_, kind), group in groups.items():
+        lines.extend(['', group[0].rule.name + (' · туда-обратно' if kind == 'round_trip' else ' · в одну сторону')])
+        for row in group:
+            city = NAMES.get(row.rule.origin, row.rule.origin)
+            if row.status != 'ok':
+                msg = {'error': 'данные не получены', 'empty': 'нет предложений в выдаче',
+                       'partial': 'неполные данные источника'}[row.status]
+                lines.append(f'{city} · {msg}')
+                if row.status != 'partial' or not row.offers:
+                    continue
+            o = row.offers[0]
+            lines.extend([f'{city} · {rub(o.price)}', itinerary(o), budget_line(o, row.rule)])
+            if row.status == 'ok' and row.previous and row.previous.offer:
+                old = row.previous.offer
+                delta = o.price - old.price
+                change = ('выше на ' if delta > 0 else 'ниже на ') + rub(abs(delta)) if delta else 'без изменений'
+                if (old.departure_date, old.return_date) != (o.departure_date, o.return_date):
+                    change += ', дата изменилась'
+                lines.append(f'Минимум {change} (с {day_text(row.previous.day)})')
+            if o.booking_url:
+                lines.append(o.booking_url)
+    lines.append('Aviasales · за одного человека. Цена кешированная и может измениться.')
+    return '\n'.join(lines)
+

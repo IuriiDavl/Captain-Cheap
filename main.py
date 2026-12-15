@@ -18,7 +18,7 @@ from src.collector import build_queries, collect
 from src.config import load_config, load_watchlist, local_today
 from src.database import Database
 from src.detector import comparison_key, detect, select_signals
-from src.summary import build_snapshots, build_summary, deliver_summary, summary_due
+from src.summary import build_snapshots, format_digest, deliver_summary, summary_due
 from src.telegram import TelegramClient, deliver_signals, is_sendable, should_notify
 
 ROOT = Path(__file__).resolve().parent
@@ -93,9 +93,9 @@ def run_once(now: datetime, dry_run: bool, *, config_path: Path = ROOT/'config.y
         if (not dry_run and config.daily_summary and source_available
                 and local_today(delivery_now,config.timezone) == today
                 and summary_due(delivery_now,config.timezone,config.daily_summary_hour,sent_days)):
-            failed += not deliver_summary(build_summary(snapshots, previous, watchlist.rules), db, telegram, delivery_now).success
+            failed += not deliver_summary(format_digest(rows, today), db, telegram, delivery_now).success
         sent, alert_failures = deliver_signals(signals, db, telegram, now, config.repeat_price_drop_percent,
-                                             dry_run, clock=clock, deferred=deferred)
+                                             dry_run, clock=clock, deferred=deferred, rows=rows)
         failed += alert_failures
         bad = sum(q.status != 'ok' for q in result.results)
         all_failed = bool(result.results) and all(q.status == 'error' for q in result.results)

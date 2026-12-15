@@ -34,7 +34,7 @@ def detect(offer: Offer, rules: list[WatchRule], history: list[DailyMinimum], co
                 reasons.add('discount')
             if offer.price < min(days.values()):
                 reasons.add('historical_low')
-    return Signal(offer, reasons, baseline, discount) if reasons else None
+    return Signal(offer, reasons, baseline, discount, len(days) if baseline else 0, config.history_window_days) if reasons else None
 
 
 def select_signals(signals: list[Signal]) -> list[Signal]:

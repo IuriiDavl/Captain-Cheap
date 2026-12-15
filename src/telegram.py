@@ -26,14 +26,37 @@ def day_text(day) -> str:
     return f'{day.day} {MONTHS[day.month]} {day.year}'
 
 
-def format_offer(signal: Signal, timezone: str) -> str:
+def budget_line(o, rule):
+    if rule.max_price is None:
+        return 'Без лимита'
+    diff = rule.max_price - o.price
+    detail = ('в запасе ' if diff > 0 else 'выше на ') + rub(abs(diff)) if diff else 'ровно в бюджете'
+    return f'Лимит {rub(rule.max_price)} · {detail}'
+
+
+def itinerary(o):
+    def stops(n):
+        return {None: 'пересадки неизвестны', 0: 'прямой', 1: '1 пересадка'}.get(n, f'пересадки: {n}')
+    text = f'{day_text(o.departure_date)} · {stops(o.stops)}'
+    if o.return_date:
+        text += f'\nОбратно {day_text(o.return_date)} · {stops(o.return_stops)} · ночей: {(o.return_date-o.departure_date).days}'
+    return text
+
+
+def format_alert(row, signal: Signal, timezone: str) -> str:
+    return format_offer(signal, timezone, row.rule)
+
+
+def format_offer(signal: Signal, timezone: str, rule=None) -> str:
     o = signal.offer
-    lines = ['🔥 Выгодное предложение', ' · '.join(REASONS[r] for r in sorted(signal.reasons)),
-             f'{NAMES.get(o.origin,o.origin)} ({o.origin}) → {NAMES.get(o.destination,o.destination)} ({o.destination})',
-             'Цена: ' + rub(o.price), 'Вылет: ' + day_text(o.departure_date)]
+    destination = rule.name if rule else NAMES.get(o.destination, o.destination)
+    lines = [f'🔥 {NAMES.get(o.origin,o.origin)} ({o.origin}) → {destination} ({o.destination}) · {rub(o.price)}', ' · '.join(REASONS[r] for r in sorted(signal.reasons)),
+             'Вылет: ' + day_text(o.departure_date)]
+    if rule:
+        lines.append(budget_line(o, rule))
     if o.trip_type == 'round_trip':
         if o.return_date:
-            lines.append('Обратно: ' + day_text(o.return_date))
+            lines.append('Обратно: ' + day_text(o.return_date) + f' · ночей: {(o.return_date-o.departure_date).days}')
         lines.append('Туда-обратно')
     else:
         lines.append('В одну сторону')
@@ -41,6 +64,8 @@ def format_offer(signal: Signal, timezone: str) -> str:
     if o.trip_type == 'round_trip':
         lines.append('Пересадки обратно: ' + (str(o.return_stops) if o.return_stops is not None else 'не указаны'))
     if signal.median is not None:
+        if signal.observation_days:
+            lines.append(f'За {signal.window_days} дней · дней с данными: {signal.observation_days}')
         lines.append('Историческая медиана: ' + rub(signal.median))
     if signal.discount_percent is not None and signal.discount_percent > 0:
         lines.append(f'Ниже медианы на {signal.discount_percent:.1f}%')
@@ -141,7 +166,7 @@ def is_sendable(offer, now: datetime) -> bool:
 
 def deliver_signals(signals: list[Signal], database, client: TelegramClient | None, now: datetime,
                     drop_percent: Decimal, dry_run: bool = False, *, clock=None,
-                    deferred: list[str] | None = None) -> tuple[int, int]:
+                    deferred: list[str] | None = None, rows=()) -> tuple[int, int]:
     sent = failed = 0
     if dry_run:
         return sent, failed
@@ -157,7 +182,9 @@ def deliver_signals(signals: list[Signal], database, client: TelegramClient | No
             if deferred is not None:
                 deferred.append(o.key)
             continue
-        delivery = client.send_text(format_offer(signal, 'Asia/Novosibirsk'))
+        row = next((r for r in rows if o in r.offers and ('target' not in signal.reasons or
+                    (r.rule.max_price and o.price <= r.rule.max_price))), None)
+        delivery = client.send_text(format_offer(signal, 'Asia/Novosibirsk', row.rule if row else None))
         if delivery.error == 'request_budget_exhausted':
             if deferred is not None:
                 deferred.append(o.key)

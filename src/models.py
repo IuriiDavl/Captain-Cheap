@@ -120,6 +120,8 @@ class Signal:
     reasons: set[str]
     median: Decimal | None = None
     discount_percent: Decimal | None = None
+    observation_days: int = 0
+    window_days: int = 90
 
 
 @dataclass(frozen=True)
