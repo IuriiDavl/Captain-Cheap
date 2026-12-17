@@ -14,7 +14,7 @@ notifications:
   earlier_days: 7
   preparation_days: 3
   repeat_price_drop_percent: 5
-  daily_summary: true
+  daily_summary: false
   daily_summary_hour: 9
 database:
   path: data/flights.db
