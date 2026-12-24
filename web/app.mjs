@@ -6,7 +6,15 @@ const labels={
 }
 const category=(r,key)=>Object.hasOwn(labels[key],r[key]) ? r[key] : 'other'
 
-export function filterRoutes(routes, {origin, withinBudget, directOnly, region=[], priority=[], sort, start, end}) {
+function compareOffers(a,b,order){
+  if(!a || !b) return Number(!a)-Number(!b)
+  const date=a.departure.localeCompare(b.departure)
+  const price=a.priceKop-b.priceKop
+  return order==='date' ? date||price : price||date
+}
+
+export function filterRoutes(routes, {origin, withinBudget, directOnly, region=[], priority=[], sort, order='name', start, end}) {
+  const groups=sort && sort!=='none' ? Object.keys(labels[sort]) : null
   return routes.filter(r => !origin || r.origin === origin)
     .filter(r => (!region.length || region.includes(category(r,'region'))) &&
                  (!priority.length || priority.includes(category(r,'priority'))))
@@ -16,10 +24,14 @@ export function filterRoutes(routes, {origin, withinBudget, directOnly, region=[
       (!directOnly || (o.stops === 0 && (r.tripType === 'one_way' || o.returnStops === 0))) &&
       (!withinBudget || (r.status === 'ok' && r.budgetKop != null && o.priceKop <= r.budgetKop)))
   })).filter(r => r.offers.length || (!directOnly && !withinBudget && !start && !end))
+    .map(r=>{
+      if(order!=='name') r.featured=r.offers.reduce((best,o)=>compareOffers(o,best,order)<0?o:best,undefined)
+      return r
+    })
     .sort((a,b)=>{
-      if(!sort) return 0
-      const order=Object.keys(labels[sort])
-      return order.indexOf(category(a,sort))-order.indexOf(category(b,sort)) ||
+      if(!sort && order==='name') return 0
+      const group=groups ? groups.indexOf(category(a,sort))-groups.indexOf(category(b,sort)) : 0
+      return group || compareOffers(a.featured,b.featured,order) ||
         a.name.localeCompare(b.name,'ru')
     })
 }
@@ -29,9 +41,9 @@ const status = {partial:'Неполная выдача',error:'Данные не
 const time = new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Novosibirsk',dateStyle:'medium',timeStyle:'short'})
 
 function routeLink(r) {
-  const best = r.offers[0]
+  const best = r.featured || r.offers[0]
   const link = el('a','','route')
-  link.href = '#route/'+r.id
+  link.href = '#route/'+r.id+(best?.id && best!==r.offers[0] ? '/'+best.id : '')
   const head = el('div','','line')
   const title = el('strong',city(r.origin))
   head.append(title)
@@ -66,7 +78,9 @@ function start() {
   $('#clearDates').onclick=()=>{start.value=end.value=''; update()}
   const reset=el('button','Сбросить фильтры')
   const sort=$('#sort')
-  if(params.get('sort')==='priority') sort.value='priority'
+  const order=$('#order')
+  if(['priority','none'].includes(params.get('sort'))) sort.value=params.get('sort')
+  if(['price','date'].includes(params.get('order'))) order.value=params.get('order')
   const controls=[]
   for(const [key,options] of Object.entries(labels)){
     const row=el('div','','choices')
@@ -93,7 +107,8 @@ function start() {
     if(start.value) query.set('start',start.value)
     if(end.value) query.set('end',end.value)
     for(const box of controls) if(box.checked) query.append(box.name,box.value)
-    if(sort.value==='priority') query.set('sort',sort.value)
+    if(sort.value!=='region') query.set('sort',sort.value)
+    if(order.value!=='name') query.set('order',order.value)
     if(origin) query.set('from',origin)
     if($('#budget').checked) query.set('budget','1')
     if($('#direct').checked) query.set('direct','1')
@@ -128,7 +143,7 @@ function start() {
     const invalid=start.value && end.value && start.value>end.value
     $('#dateError').textContent=invalid?'Конечная дата должна быть не раньше начальной.':''
     $('#clearDates').hidden=!start.value && !end.value
-    const routes=filterRoutes(data.routes,{origin,sort:keyName,start:start.value,end:end.value,
+    const routes=filterRoutes(data.routes,{origin,sort:keyName,order:order.value,start:start.value,end:end.value,
       region:selected.getAll('region'), priority:selected.getAll('priority'),withinBudget:$('#budget').checked,directOnly})
     const detail=location.hash.startsWith('#route/')
     form.hidden=detail
@@ -148,7 +163,7 @@ function start() {
     let current
     const groups=new Map()
     for(const r of routes){
-      const group=category(r,keyName)
+      const group=keyName==='none' ? undefined : category(r,keyName)
       if(group!==current){
         current=group
         main.append(el('h2',labels[keyName][group],'wide group-title'))

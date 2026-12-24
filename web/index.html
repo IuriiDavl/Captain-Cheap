@@ -39,7 +39,14 @@
     </div>
     <div id="categories"></div>
     <label>Группировать
-      <select id="sort"><option value="region">По направлениям</option><option value="priority">По приоритету</option></select>
+      <select id="sort"><option value="region">По направлениям</option><option value="priority">По приоритету</option><option value="none">Без группировки</option></select>
+    </label>
+    <label>Сортировка
+      <select id="order">
+        <option value="name">По алфавиту</option>
+        <option value="date">Сначала ближайшие</option>
+        <option value="price">Сначала дешёвые</option>
+      </select>
     </label>
     <button type="reset">Сбросить фильтры</button>
     <output id="count"></output>

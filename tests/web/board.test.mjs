@@ -38,3 +38,18 @@ test('combine groups, priorities and origins without changing source order', () 
   assert.deepEqual(ids({sort:'region'}),[1,3,2,0])
   assert.deepEqual(ids({}),[0,1,2,3])
 })
+
+test('ascending date and price use filtered offers, empty routes last', () => {
+  const cheap={departure:'2027-02-01',priceKop:100}
+  const soon={departure:'2027-01-01',priceKop:300}
+  const routes=[[],[cheap,soon],[{...soon,priceKop:200}],[{...cheap,priceKop:150}]]
+    .map((offers,id)=>({offers,id,name:String(id),region:id===3?'ru':'asia'}))
+  const sorted=(order,extra={})=>filterRoutes(routes,{sort:'none',order,...extra})
+  const ids=list=>list.map(r=>r.id)
+  assert.deepEqual(ids(sorted('date')),[2,1,3,0])
+  assert.deepEqual(ids(sorted('price')),[1,3,2,0])
+  assert.deepEqual(ids(sorted('date',{start:'2027-02-01'})),[1,3])
+  assert.deepEqual(ids(sorted('price',{sort:'region'})),[3,1,2,0])
+  assert.equal(sorted('date')[1].featured,soon)
+  assert.equal(sorted('date')[1].offers[0],cheap)
+})
