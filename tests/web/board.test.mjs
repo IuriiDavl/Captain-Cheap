@@ -2,6 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {filterRoutes, isStale} from '../../web/app.mjs'
 
+test('departure bounds include endpoints and combine with price and stops', () => {
+  const offers=['2026-12-31','2027-01-01','2027-01-02'].map((departure,i)=>({
+    departure,priceKop:10+i,stops:i===0?1:0,returnDate:'2027-01-14',returnStops:0
+  }))
+  const routes=[{offers,status:'ok',budgetKop:11,tripType:'round_trip'},{offers:[]}]
+  const start=offers[0].departure, end=offers[1].departure
+  assert.deepEqual(filterRoutes(routes,{start,end})[0].offers,offers.slice(0,2))
+  assert.deepEqual(filterRoutes(routes,{start:end})[0].offers,offers.slice(1))
+  assert.deepEqual(filterRoutes(routes,{end:start})[0].offers,[offers[0]])
+  assert.deepEqual(filterRoutes(routes,{start:end,end})[0].offers,[offers[1]])
+  assert.deepEqual(filterRoutes(routes,{start,directOnly:true,withinBudget:true})[0].offers,[offers[1]])
+  assert.equal(filterRoutes(routes,{start:end,end:start}).length,0)
+  assert.equal(filterRoutes(routes,{start}).length,1)
+  assert.equal(filterRoutes(routes,{}).length,2)
+})
+
 test('test_filter_direct', () => {
   const routes = [{tripType:'round_trip', origin:'OVB', budgetKop:2500000, status:'ok',
     offers:[{priceKop:2000000,stops:0,returnStops:1},{priceKop:2600000,stops:0,returnStops:0}]},

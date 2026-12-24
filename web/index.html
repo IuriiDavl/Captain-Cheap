@@ -30,6 +30,13 @@
     </nav>
     <label><input id="budget" type="checkbox"> В бюджете</label>
     <label><input id="direct" type="checkbox"> Без пересадок</label>
+    <div class="choices departure" role="group" aria-label="Дата вылета">
+      <strong>Дата вылета</strong>
+      <label>С <input type="date" id="start" aria-label="Вылет с"></label>
+      <label>По <input type="date" id="end" aria-label="Вылет по включительно"></label>
+      <button type="button" id="clearDates">Любые даты</button>
+      <small id="dateError" role="alert"></small>
+    </div>
     <div id="categories"></div>
     <label>Группировать
       <select id="sort"><option value="region">По направлениям</option><option value="priority">По приоритету</option></select>

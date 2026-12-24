@@ -6,15 +6,16 @@ const labels={
 }
 const category=(r,key)=>Object.hasOwn(labels[key],r[key]) ? r[key] : 'other'
 
-export function filterRoutes(routes, {origin, withinBudget, directOnly, region=[], priority=[], sort}) {
+export function filterRoutes(routes, {origin, withinBudget, directOnly, region=[], priority=[], sort, start, end}) {
   return routes.filter(r => !origin || r.origin === origin)
     .filter(r => (!region.length || region.includes(category(r,'region'))) &&
                  (!priority.length || priority.includes(category(r,'priority'))))
     .map(r => ({
     ...r, offers:r.offers.filter(o =>
+      (!start || o.departure >= start) && (!end || o.departure <= end) &&
       (!directOnly || (o.stops === 0 && (r.tripType === 'one_way' || o.returnStops === 0))) &&
       (!withinBudget || (r.status === 'ok' && r.budgetKop != null && o.priceKop <= r.budgetKop)))
-  })).filter(r => r.offers.length || (!directOnly && !withinBudget))
+  })).filter(r => r.offers.length || (!directOnly && !withinBudget && !start && !end))
     .sort((a,b)=>{
       if(!sort) return 0
       const order=Object.keys(labels[sort])
@@ -59,6 +60,10 @@ function start() {
   let origin=params.get('from')||''
   $('#budget').checked=params.has('budget')
   $('#direct').checked=params.has('direct')
+  const start=$('#start'), end=$('#end')
+  start.value=params.get('start')||''
+  end.value=params.get('end')||''
+  $('#clearDates').onclick=()=>{start.value=end.value=''; update()}
   const reset=el('button','Сбросить фильтры')
   const sort=$('#sort')
   if(params.get('sort')==='priority') sort.value='priority'
@@ -85,6 +90,8 @@ function start() {
   form.onreset=()=>{origin=''; queueMicrotask(update)}
   function update() {
     const query=new URLSearchParams()
+    if(start.value) query.set('start',start.value)
+    if(end.value) query.set('end',end.value)
     for(const box of controls) if(box.checked) query.append(box.name,box.value)
     if(sort.value==='priority') query.set('sort',sort.value)
     if(origin) query.set('from',origin)
@@ -118,7 +125,10 @@ function start() {
     }
     const selected=new FormData(form)
     const keyName=sort.value
-    const routes=filterRoutes(data.routes,{origin,sort:keyName,
+    const invalid=start.value && end.value && start.value>end.value
+    $('#dateError').textContent=invalid?'Конечная дата должна быть не раньше начальной.':''
+    $('#clearDates').hidden=!start.value && !end.value
+    const routes=filterRoutes(data.routes,{origin,sort:keyName,start:start.value,end:end.value,
       region:selected.getAll('region'), priority:selected.getAll('priority'),withinBudget:$('#budget').checked,directOnly})
     const detail=location.hash.startsWith('#route/')
     form.hidden=detail
@@ -128,12 +138,13 @@ function start() {
       back.href='#'
       main.append(back)
       const route=routes.find(r=>r.id===location.hash.slice(7).split('/')[0])
-      if(route?.offers.length) detailView(main,route,data.generatedAt)
+      if(route?.offers.length) detailView(main,start.value||end.value ? {...route,previous:null} : route,data.generatedAt)
       else main.append(el('p','Вариант недоступен. Проверьте фильтры и дату последнего сбора.'))
       return
     }
     if(routes.length) main.append(deals(routes))
     $('#count').textContent='Направлений: '+new Set(routes.map(r=>r.destination)).size
+    if(invalid) return
     let current
     const groups=new Map()
     for(const r of routes){
